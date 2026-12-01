@@ -1,13 +1,11 @@
 #!/usr/bin/env bun
-// 用户评论的处理。用户在面板上评论一条事项：评论记成 "> 用户评论（日期，待处理）：…"，并通知这条事项的 leader。
-// leader 处理完（改事项、调派发、或者走 #介入 请用户再定）后用 done 标记，用户在面板上能看到“已处理”和回复。
-//
 //   bun bin/comment.js list [--space <space>]                          还没处理的评论（leader 巡检时查漏）
 //   bun bin/comment.js done "<事项整行原文>" [--nth N] "<一句话回复>"    把这条事项的待处理评论标为已处理，并写上回复
+import { ui } from "../i18n.js";
 import { readConfig } from "./config.js";
 import { parse, resolveComments, ymd, slug } from "../todo.js";
 
-const TODO = readConfig().todoFile;
+const { todoFile: TODO, lang } = readConfig();
 function die(msg, code = 1) { console.error(`comment: ${msg}`); process.exit(code); }
 
 const argv = process.argv.slice(2);
@@ -19,7 +17,7 @@ const [cmd, line, reply] = argv;
 if (cmd === "list") {
   const items = parse(await Bun.file(TODO).text())
     .filter((it) => it.comments.some((c) => !c.done) && (!onlySpace || (it.space ?? it.group) === slug(onlySpace)));
-  if (!items.length) { console.log("没有待处理的用户评论。"); process.exit(0); }
+  if (!items.length) { console.log(ui[lang].noPending); process.exit(0); }
   for (const it of items) {
     console.log(`■ ${it.title}（${it.space ?? it.group ?? "未关联"}）`);
     for (const c of it.comments.filter((c) => !c.done)) console.log(`  ${c.date}：${c.text}`);
@@ -34,8 +32,8 @@ for (let i = 0; i < 3; i++) {
   const cur = await Bun.file(TODO).text();
   const it = parse(cur).find((x) => x.line === line && x.nth === nth);
   if (!it) die("todo.md 里找不到这一行（要整行原文；你刚改过这条的话，用改过之后的整行）");
-  if (!it.comments.some((c) => !c.done)) die("这条事项没有待处理的评论");
-  const next = resolveComments(cur, line, nth, ymd(new Date()), reply.replace(/\s*\n\s*/g, " "));
+  if (!it.comments.some((c) => !c.done)) die(ui[lang].noPendingItem);
+  const next = resolveComments(cur, line, nth, ymd(new Date()), reply.replace(/\s*\n\s*/g, " "), lang);
   if ((await Bun.file(TODO).text()) !== cur) continue;
   await Bun.write(TODO, next);
   console.log(JSON.stringify({ resolved: it.comments.filter((c) => !c.done).length, item: it.title }));

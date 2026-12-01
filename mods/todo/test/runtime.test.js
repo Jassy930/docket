@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "../todo.js";
 import { installedAgents, refreshAgentCache } from "../agents.js";
 
 const bin = join(import.meta.dir, "../bin");
@@ -21,7 +22,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "todo-test-"));
   data = join(root, "配置 文件");
   mkdirSync(data);
-  env = { ...process.env, HOME: root, HERDR_TODO_HOME: data, PATH: `${root}:${process.env.PATH}` };
+  env = { ...process.env, HOME: root, LANG: "zh_CN.UTF-8", HERDR_TODO_HOME: data, PATH: `${root}:${process.env.PATH}` };
   // 这些命令只读写临时目录里的模拟会话。
   const stub = `#!/usr/bin/env bun
 import { appendFileSync, readFileSync } from "node:fs";
@@ -35,7 +36,10 @@ else if (host === "herdr-app" && cmd === "ls") result = { spaces: state.spaces }
 else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
   appendFileSync(process.env.HOME + "/launch.json", arg);
   result = { terminal: "sample-worker", tab: "sample-tab" };
-} else if (host === "hc" && (cmd === "label" || cmd === "send")) result = {};
+} else if (host === "hc" && cmd === "send") {
+  appendFileSync(process.env.HOME + "/sent.jsonl", JSON.stringify({ to: sub, message: arg }) + "\\n");
+  result = {};
+} else if (host === "hc" && cmd === "label") result = {};
 else throw Error("未知测试命令 " + host + " " + cmd);
 console.log(JSON.stringify(result));
 `;
@@ -177,4 +181,71 @@ test("归档位于自定义事项文件旁，cleanup dry-run 从相同位置读�
   const result = cli("cleanup", "--dry-run");
   expect(result.code).toBe(0);
   expect(JSON.parse(result.out)).toMatchObject({ dryRun: true, closed: [], unmatched: ["sample-decoy"] });
+});
+
+test("language falls back to LANG only when the config omits it", () => {
+  const language = () => JSON.parse(cli("config").out).config.lang;
+  for (const [locale, expected] of [["zh_TW.UTF-8", "zh"], ["en_GB.UTF-8", "en"], ["C", "en"], ["", "en"]]) {
+    env.LANG = locale;
+    expect(language()).toBe(expected);
+  }
+  delete env.LANG;
+  expect(language()).toBe("en");
+  save("config.json", { lang: "zh" });
+  expect(language()).toBe("zh");
+  env.LANG = "zh_CN.UTF-8";
+  save("config.json", { lang: "en" });
+  expect(language()).toBe("en");
+});
+
+test("English CLI events write readable threads and wake the owner in English", () => {
+  sessions();
+  save("config.json", { lang: "en", hubSpace: "inbox" });
+  const path = join(data, "todo.md");
+  const saveTask = (line) => writeFileSync(path, line + "\n");
+  const run = (name, ...args) => {
+    const result = cli(name, ...args);
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+    return parse(read(path))[0];
+  };
+  const messages = () => read(join(root, "sent.jsonl")).trim().split("\n").map((s) => JSON.parse(s));
+  const pending = "- [ ] Sample #to-confirm #confirm";
+  saveTask(pending);
+  expect(cli("dispatch", pending).code).toBe(3);
+  const approved = run("item", "confirm", pending);
+  expect(approved.line).toBe("- [ ] Sample #confirm");
+  expect(approved.tags).toEqual(["confirm"]);
+  const item = run("item", "comment", approved.line, "Add a caption");
+  expect(item.comments).toEqual([{ date: expect.any(String), done: false, text: "Add a caption" }]);
+  const date = item.comments[0].date;
+  expect(item.prompt).toBe(`User comment (${date}, pending): Add a caption`);
+  expect(cli("comment", "list").out).toContain("Add a caption");
+  const replied = run("comment", "done", approved.line, "Caption added");
+  expect(replied.prompt).toBe(`User comment (${date}, resolved): Add a caption\nReply (${date}, leader): Caption added`);
+  expect(replied.comments).toEqual([{ date, done: true, text: "Add a caption" }]);
+
+  saveTask("- [ ] Cover #needs-you");
+  expect(cli("decide", "list").out).toContain("Cover");
+  const decided = run("decide", "answer", "- [ ] Cover #needs-you", "Use blue");
+  expect(decided.line).toBe("- [ ] Cover");
+  expect(decided.prompt).toBe(`Decision (${date}, user): Use blue`);
+  expect(decided.thread[0].text).toBe("Use blue");
+
+  saveTask("- [ ] Caption #待验收 #review");
+  const rejected = run("item", "reject", "- [ ] Caption #待验收 #review", "Fix spelling");
+  expect(rejected.line).toBe("- [ ] Caption #review");
+  expect(rejected.prompt).toBe(`Review feedback (${date}): Fix spelling`);
+  expect(rejected.thread[0].text).toBe("Fix spelling");
+
+  saveTask("- [ ] Caption #to-accept #review");
+  const accepted = run("item", "accept", "- [ ] Caption #to-accept #review");
+  expect(accepted.done).toBe(true);
+  expect(accepted.flags).toEqual([]);
+  expect(accepted.tags).toEqual(["review"]);
+  const sent = messages();
+  expect(sent.map((e) => e.to)).toEqual(Array(5).fill("sample-hub"));
+  expect(sent.map((e) => e.message.split("“")[0])).toEqual([
+    "The user confirmed ", "The user commented on ", "The user decided on ", "The user sent back ", "The user accepted ",
+  ]);
 });

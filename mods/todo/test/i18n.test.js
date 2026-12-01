@@ -1,0 +1,69 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { add, addComment, parse, resolveComments, toggle, unflag } from "../todo.js";
+import { protocol, threadEntry, threadHeading, ui } from "../i18n.js";
+
+test("both sets of tags round-trip without claiming ordinary tags", () => {
+  const title = "Sample #待确认 #介入 #待验收 #调研 #hub #review #confirm #other #7";
+  const en = add("", title, "en").trimEnd();
+  expect(en).toBe("- [ ] Sample #to-confirm #needs-you #to-accept #survey #hub #review #confirm #other #7");
+  const zh = add("", en.slice(6), "zh").trimEnd();
+  expect(zh).toBe("- [ ] " + title);
+  expect(parse(en)[0]).toEqual({ ...parse(zh)[0], line: en });
+  const mixed = "- [ ] Sample #to-accept #待验收 #review #to-accept-later";
+  expect(parse(mixed)[0].flags).toEqual(["待验收"]);
+  expect(toggle(mixed, mixed)).toBe("- [x] Sample #review #to-accept-later");
+  expect(unflag(mixed, mixed, 0, "to-accept")).toBe("- [ ] Sample #review #to-accept-later");
+});
+
+test("resolving mixed-language comments uses the selected language and preserves the text and children", () => {
+  const line = "- [ ] Parent";
+  const child = "  - [ ] Child\n    > User comment (02-03, pending): Keep pending";
+  const text = [line, "  > 用户评论（02-01，待处理）：First", child].join("\n");
+  const commented = addComment(text, line, 0, "02-02", "Use (blue):  two spaces", "en");
+  const updated = resolveComments(commented, line, 0, "02-04", "All done", "en");
+  expect(updated).toBe([line, "  > User comment (02-01, resolved): First",
+    "  > User comment (02-02, resolved): Use (blue):  two spaces", "  > Reply (02-04, leader): All done", child].join("\n"));
+  const [parent, sub] = parse(updated);
+  expect(parent.comments.map((c) => c.done)).toEqual([true, true]);
+  expect(sub.comments[0].done).toBe(false);
+  expect(threadHeading(parent.thread[1], "en")).toEqual({ kind: "User comment", meta: "02-02, resolved" });
+  const back = resolveComments(commented, line, 0, "02-04", "Done", "zh");
+  expect(back).toContain("用户评论（02-02，已处理）：Use (blue):  two spaces");
+  expect(threadEntry("Decision pending until next week")).toBe(null);
+});
+
+test("host manifest titles match both panel languages", async () => {
+  const manifest = await Bun.file(join(import.meta.dir, "../mod.json")).json();
+  const bilingual = (key) => `${ui.zh[key]} / ${ui.en[key]}`;
+  expect(manifest.title).toBe(bilingual("tasks"));
+  expect(manifest.palette.map((item) => item.title)).toEqual([bilingual("newTask"), bilingual("projects")]);
+  expect(manifest.palette[1].args.name).toBe(bilingual("projects"));
+});
+
+test("runtime code keeps protocol spellings and wake messages in the dictionary", async () => {
+  const root = join(import.meta.dir, "..");
+  const forbidden = [];
+  for (const p of Object.values(protocol)) {
+    for (const tag of Object.values(p.tags)) {
+      forbidden.push("#" + tag);
+      if (tag !== p.tags.hub) forbidden.push(tag);
+    }
+    for (const word of Object.values(p.kinds)) {
+      forbidden.push(word + p.open, '"' + word + '"', "'" + word + "'", "|" + word, word + "|");
+    }
+    forbidden.push(...Object.values(p.events));
+    for (const status of [p.roles.pending, p.roles.resolved]) forbidden.push(p.comma + status + p.close);
+  }
+  const violations = [];
+  for (const path of new Bun.Glob("**/*.js").scanSync(root)) {
+    if (path === "i18n.js" || path.startsWith("test/")) continue;
+    const source = await Bun.file(join(root, path)).text();
+    source.split("\n").forEach((line, i) => {
+      if (forbidden.some((word) => line.includes(word))) {
+        violations.push(`${path}:${i + 1}`);
+      }
+    });
+  }
+  expect(violations).toEqual([]);
+});

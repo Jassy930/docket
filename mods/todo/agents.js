@@ -1,4 +1,6 @@
 // Herdr 可以连接多台机器，同一个 key 在不同机器上的启动命令可能不同。
+import { ui } from "./i18n.js";
+
 export function installedAgents(cache, machine, first) {
   const entries = cache?.machines?.[machine]?.agents ?? [];
   return entries.filter((a) => a.installed)
@@ -26,18 +28,19 @@ export async function refreshAgentCache(machine, entries, path, readTextFile, wr
 }
 
 export function launchArgs(cache, machine, config, key, task, terminals) {
+  const words = ui[config.lang];
   const installed = installedAgents(cache, machine, config.policy.defaultAgent);
   const agent = installed.find((a) => a.key === key);
   if (!agent?.run?.length) {
-    const keys = installed.map((a) => a.key).join("、") || "无";
-    throw new Error(`机器 ${machine} 上找不到可启动的 agent「${key}」。请打开一次面板以刷新 agent 列表；远程机器请打开对应事项的 ▶ 菜单。可用的 key：${keys}`);
+    const keys = installed.map((a) => a.key).join(config.lang === "zh" ? "、" : ", ") || words.noKeys;
+    throw new Error(words.unavailableAgent(machine, key, keys));
   }
   const options = config.agents[key];
   const limit = config.policy.limits[key];
   if (limit != null) {
     const app = options?.app ?? key;
     const count = terminals.filter((t) => t.state === "live" && t.agent === app).length;
-    if (count >= limit) throw new Error(`agent「${key}」已达并发上限（${count}/${limit}）`);
+    if (count >= limit) throw new Error(words.agentLimit(key, count, limit));
   }
 
   const argv = [...agent.run, ...(options?.extraArgs ?? [])];

@@ -1,6 +1,9 @@
 // todo.md 的纯文本处理，不依赖 herdr；面板（main.js）和派发脚本（bin/dispatch.js）共用，bun test 覆盖。
 // 非事项行（标题、空行、备注）原样保留。
 
+import { protocol, tags, kinds, roles, localTag, threadEntry, promptLine, ui } from "./i18n.js";
+export { threadEntry } from "./i18n.js";
+
 const ITEM = /^(\s*)- \[([ xX])\] (.*)$/;
 const DUE = /(?:^|\s)@(\d{4}-\d{2}-\d{2})(?=\s|$)/;
 export const dueDate = line => DUE.exec(line)?.[1] ?? null;
@@ -11,8 +14,7 @@ const DONE = /(?:^|\s)done:(\d{4}-\d{2}-\d{2})(?=\s|$)/; // 完成日期，归�
 const ID = /(?:^|\s)id:(\S+)/;
 const DEP = /(?:^|\s)dep:(\S+)/g;
 // 状态标签：只由面板和主会话增删。
-export const FLAGS = ["待确认", "介入", "待验收"];
-const flagRe = (f) => new RegExp(`(^|\\s)#${f}(?=\\s|$)`, "g");
+export const FLAGS = [tags.approval, tags.intervention, tags.acceptance];
 // 普通标签：#后面不是纯数字（"#7" 这种 issue 编号留在标题里）。
 const TAG = /(^|\s)#(?!\d+(?=\s|$))([^\s#]+)(?=\s|$)/g;
 
@@ -40,7 +42,7 @@ export function parse(text) {
       const th = key === "prompt" && threadEntry(body);
       if (th) {
         last.thread.push(th);
-        if (th.kind === "用户评论") last.comments.push({ date: th.meta.split("，")[0], done: th.meta.includes("已处理"), text: th.text });
+        if (th.kind === kinds.comment) last.comments.push({ date: th.meta.split(protocol.zh.comma)[0], done: th.meta.includes(roles.resolved), text: th.text });
       }
       continue;
     }
@@ -48,7 +50,7 @@ export function parse(text) {
     seen.set(line, nth + 1);
     const body = m[3];
     if (m[1].length === 0) group = SPACE.exec(body)?.[1] ?? null;
-    const tags = [...body.matchAll(TAG)].map((x) => x[2]).filter((x) => !FLAGS.includes(x));
+    const labels = [...body.matchAll(TAG)].map((x) => localTag(x[2], "zh"));
     const title = body.replace(DUE, "").replace(SPACE, "").replace(AGENT, "").replace(DONE, "")
       .replace(ID, "").replace(DEP, "").replace(TAG, "$1");
     while (stack.length && stack.at(-1).indent >= m[1].length) stack.pop();
@@ -67,8 +69,8 @@ export function parse(text) {
       deps: [...body.matchAll(DEP)].flatMap((x) => x[1].split(",")).filter(Boolean),
       space: SPACE.exec(body)?.[1] ?? null,
       agent: AGENT.exec(body)?.[1] ?? null,
-      flags: FLAGS.filter((f) => flagRe(f).test(body)),
-      tags,
+      flags: FLAGS.filter((f) => labels.includes(f)),
+      tags: labels.filter((tag) => !FLAGS.includes(tag)),
       group,
     };
     items.push(last);
@@ -131,23 +133,13 @@ export function effectiveStates(items, own) {
 }
 
 // 推进状态（项目进展视图左侧的图标）。agentStatus 是关联 agent 的实时状态，没有或已结束就是 null。
-//   done 完成；blocked 卡住（agent 停在对话框上或 #介入）；review 等验收；
-//   waiting 等待（依赖没完成或 #待确认）；active 推进中；paused 有 agent 但这一轮停了；todo 未开始。
 export function progressState(it, agentStatus, unmet) {
   if (it.done) return "done";
-  if (agentStatus === "blocked" || it.flags.includes("介入")) return "blocked";
-  if (it.flags.includes("待验收")) return "review";
-  if (unmet.length || it.flags.includes("待确认")) return "waiting";
+  if (agentStatus === "blocked" || it.flags.includes(tags.intervention)) return "blocked";
+  if (it.flags.includes(tags.acceptance)) return "review";
+  if (unmet.length || it.flags.includes(tags.approval)) return "waiting";
   if (agentStatus === "working") return "active";
   return agentStatus ? "paused" : "todo";
-}
-
-// 对话行：“用户评论（11-26，待处理）：…”“回复（11-26，leader）：…”“决定（…，用户）：…”“验收意见（…）：…”。
-const THREAD = /^(用户评论|回复|决定|验收意见)（([^）]*)）：(.*)$/;
-
-export function threadEntry(line) {
-  const m = THREAD.exec(line);
-  return m && { kind: m[1], meta: m[2], text: m[3] };
 }
 
 // 事项自己的续行（详情 / prompt）范围：[i+1, end)，不含子事项。
@@ -159,18 +151,24 @@ function ownEnd(lines, i) {
 }
 
 // 用户评论：记成待处理，留在文件和 git 历史里，下次派发 agent 也能看到。
-export const addComment = (text, line, nth, date, note) =>
-  addPromptLine(text, line, nth, `用户评论（${date}，待处理）：${note}`);
+export const addComment = (text, line, nth, date, note, lang = "zh") =>
+  addPromptLine(text, line, nth, promptLine(lang, "comment", date, note, "pending"));
 
-// leader 处理完：这条事项下所有待处理的评论改成已处理，有回复就追加一行“回复（日期，leader）：…”。
-export function resolveComments(text, line, nth, date, reply) {
+// Resolving a parent must leave its children’s comments pending.
+export function resolveComments(text, line, nth, date, reply, lang = "zh") {
   const lines = (text ?? "").split("\n");
   const i = locate(lines, line, nth);
   if (i < 0) return text;
   const end = ownEnd(lines, i);
-  for (let k = i + 1; k < end; k++) lines[k] = lines[k].replace(/(>\s?用户评论（[^），]*)，待处理）/, "$1，已处理）");
+  for (let k = i + 1; k < end; k++) {
+    const quote = /^(\s*>\s?)(.*)$/.exec(lines[k]);
+    const entry = quote && threadEntry(quote[2]);
+    if (entry?.kind !== kinds.comment) continue;
+    const [originalDate, state, extra] = entry.meta.split(protocol.zh.comma);
+    if (state === roles.pending && extra === undefined) lines[k] = quote[1] + promptLine(lang, "comment", originalDate, entry.text, "resolved");
+  }
   const out = lines.join("\n");
-  return reply ? addPromptLine(out, line, nth, `回复（${date}，leader）：${reply}`) : out;
+  return reply ? addPromptLine(out, line, nth, promptLine(lang, "reply", date, reply, "leader")) : out;
 }
 
 // 本地日期，不用 toISOString（那是 UTC，凌晨会差一天）。
@@ -181,11 +179,11 @@ export const ymd = (d) =>
 export const isDue = (it, today) => !it.done && it.due !== null && it.due <= today;
 
 // level: "overdue" | "today" | null。两个日期都按 UTC 解析，相减正好是整天数。
-export function dueLabel(due, today) {
+export function dueLabel(due, today, lang = "zh") {
   const days = Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
-  if (days < 0) return { text: `逾期 ${-days} 天`, level: "overdue" };
-  if (days === 0) return { text: "今天", level: "today" };
-  return { text: days === 1 ? "明天" : due.slice(5), level: null };
+  if (days < 0) return { text: ui[lang].overdue(-days), level: "overdue" };
+  if (days === 0) return { text: ui[lang].today, level: "today" };
+  return { text: days === 1 ? ui[lang].tomorrow : due.slice(5), level: null };
 }
 
 // space 名字里可能有空格，写进 space: 时换成 "-"；查找时两边用同一规则比较。
@@ -213,12 +211,12 @@ function replaceLine(text, line, nth, f) {
   return lines.join("\n");
 }
 
-// 勾上时在行尾记 done:<today>（给了 today 才记），并去掉 #待验收（勾掉就是验收通过）；取消勾选时去掉 done:。
+// Reopening removes the completion date so the task stays out of the archive.
 export const toggle = (text, line, nth = 0, today = null) =>
   replaceLine(text, line, nth, (l) => {
     const done = /\[[xX]\]/.test(l);
     let flipped = l.replace(/\[([ xX])\]/, done ? "[ ]" : "[x]").replace(DONE, "");
-    if (!done) flipped = flipped.replace(/\s#待验收(?=\s|$)/g, "");
+    if (!done) flipped = withoutFlag(flipped, tags.acceptance);
     return !done && today ? `${flipped} done:${today}` : flipped;
   });
 
@@ -275,14 +273,17 @@ export function remove(text, line, nth = 0) {
 }
 
 // 连同标签前面的空白一起去掉；标签总在 "- [ ]" 之后，不会碰到行首缩进。
+const withoutFlag = (line, flag) => line.replace(TAG, (match, space, word) =>
+  localTag(word, "zh") === localTag(flag, "zh") ? "" : match);
 export const unflag = (text, line, nth, flag) =>
-  replaceLine(text, line, nth, (l) => l.replace(new RegExp(`\\s#${flag}(?=\\s|$)`, "g"), ""));
+  replaceLine(text, line, nth, (l) => withoutFlag(l, flag));
 
 // 写入或替换 agent:<终端>。
 export const setAgent = (text, line, nth, addr) =>
   replaceLine(text, line, nth, (l) => (AGENT.test(l) ? l.replace(/agent:\S+/, `agent:${addr}`) : `${l} agent:${addr}`));
 
-export function add(text, title) {
+export function add(text, title, lang = "zh") {
   const t = text ?? "";
-  return t + (t && !t.endsWith("\n") ? "\n" : "") + `- [ ] ${title}\n`;
+  const localized = title.replace(TAG, (_, space, word) => space + "#" + localTag(word, lang));
+  return t + (t && !t.endsWith("\n") ? "\n" : "") + `- [ ] ${localized}\n`;
 }

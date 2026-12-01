@@ -3,12 +3,13 @@
 // 没有 done: 日期的已完成事项先补记今天。面板启动和每天跨零点时自动跑，也可以手动跑：
 //
 //   bun bin/archive.js [--days N]
+import { ui } from "../i18n.js";
 import { dirname, join } from "node:path";
 import { readConfig } from "./config.js";
 import { archive, ymd } from "../todo.js";
 import { appendFileSync, existsSync, mkdirSync } from "fs";
 
-const TODO = readConfig().todoFile;
+const { todoFile: TODO, lang } = readConfig();
 const DIR = join(dirname(TODO), "archive");
 const i = process.argv.indexOf("--days");
 const days = i < 0 ? 3 : Number(process.argv[i + 1]);
@@ -24,7 +25,7 @@ if ((await Bun.file(TODO).text()) !== text) { console.error("archive: todo.md �
 mkdirSync(DIR, { recursive: true });
 for (const [month, block] of Object.entries(r.moved)) {
   const file = join(DIR, `${month}.md`);
-  appendFileSync(file, (existsSync(file) ? "" : `# 归档 ${month}\n\n`) + block);
+  appendFileSync(file, (existsSync(file) ? "" : `# ${ui[lang].archive} ${month}\n\n`) + block);
 }
 await Bun.write(TODO, r.text);
 const n = Object.values(r.moved).join("").split("\n").filter((l) => /^- \[[xX]\] /.test(l)).length;

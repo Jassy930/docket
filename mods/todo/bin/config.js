@@ -1,18 +1,21 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { ui } from "../i18n.js";
+
+const language = (value) => (value ?? process.env.LANG ?? "").startsWith("zh") ? "zh" : "en";
 
 function expandHome(path) {
   if (path === "~") return homedir();
   return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
 }
 
-function readJson(path) {
+function readJson(path, lang = language()) {
   try {
     return JSON.parse(readFileSync(path, "utf8"));
   } catch (err) {
     if (err.code === "ENOENT") return null;
-    throw new Error(`读取 ${path} 失败：${err.message}`);
+    throw new Error(ui[lang].configRead(path, err.message));
   }
 }
 
@@ -32,7 +35,7 @@ export function readConfig() {
 
   return {
     version: saved?.version ?? 1,
-    lang: saved?.lang ?? "zh",
+    lang: language(saved?.lang),
     todoFile,
     hubSpace: saved?.hubSpace ?? "todo-hub",
     agents,
@@ -41,9 +44,9 @@ export function readConfig() {
   };
 }
 
-export function readAgentCache() {
-  const cache = readJson(cacheFile);
-  if (!cache) throw new Error("缺少 agents.json。请打开一次面板以刷新 agent 列表。可用的 key：无");
+export function readAgentCache(lang = language()) {
+  const cache = readJson(cacheFile, lang);
+  if (!cache) throw new Error(ui[lang].cacheMissing);
   return cache;
 }
 

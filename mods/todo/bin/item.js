@@ -2,6 +2,7 @@
 // bun bin/item.js accept|reject|confirm|comment "<整行>" [--nth N] [意见或评论]
 // bun bin/item.js accept|reject|confirm|comment --title "<标题关键字>" [--space S] [意见或评论]
 import { parse, toggle, unflag, addPromptLine, addComment, findSpace, slug, ymd } from "../todo.js";
+import { tags, protocol, promptLine, wake, ui } from "../i18n.js";
 import { readConfig } from "./config.js";
 import { findOwner } from "./lead.js";
 
@@ -50,29 +51,29 @@ export function selectItem(items, { line, nth = 0, title, space }) {
   return matches[0];
 }
 
-export function checkAction(cmd, it) {
-  if ((cmd === "accept" || cmd === "reject") && (it.done || !it.flags.includes("待验收")))
-    throw new Error("只有未完成且带 #待验收 的事项可以通过或打回");
-  if (cmd === "confirm" && !it.flags.includes("待确认")) throw new Error("只有带 #待确认 的事项可以确认");
+export function checkAction(cmd, it, lang = "zh") {
+  if ((cmd === "accept" || cmd === "reject") && (it.done || !it.flags.includes(tags.acceptance)))
+    throw new Error(ui[lang].mustReview(protocol[lang].tags.acceptance));
+  if (cmd === "confirm" && !it.flags.includes(tags.approval)) throw new Error(ui[lang].mustConfirm(protocol[lang].tags.approval));
 }
 
-async function writeItem(args, todoFile) {
+async function writeItem(args, { todoFile, lang }) {
   const { cmd, note } = args;
   for (let i = 0; i < 3; i++) {
     const cur = await Bun.file(todoFile).text();
     const items = parse(cur);
     const it = selectItem(items, args);
-    checkAction(cmd, it);
+    checkAction(cmd, it, lang);
     const { line, nth } = it;
     const date = ymd(new Date());
     let next;
     switch (cmd) {
       case "accept": next = toggle(cur, line, nth, date); break;
-      case "confirm": next = unflag(cur, line, nth, "待确认"); break;
-      case "comment": next = addComment(cur, line, nth, date, note); break;
+      case "confirm": next = unflag(cur, line, nth, tags.approval); break;
+      case "comment": next = addComment(cur, line, nth, date, note, lang); break;
       case "reject":
-        next = addPromptLine(cur, line, nth, `验收意见（${date}）：${note}`);
-        next = unflag(next, line, nth, "待验收");
+        next = addPromptLine(cur, line, nth, promptLine(lang, "feedback", date, note));
+        next = unflag(next, line, nth, tags.acceptance);
         break;
     }
     if (await Bun.file(todoFile).text() !== cur) continue;
@@ -92,28 +93,27 @@ function run(...argv) {
 const blocked = (t) => (t.status?.state ?? t.status) === "blocked";
 
 function notify(cmd, it, note, date, config) {
+  const messages = wake[config.lang];
   let msg;
   switch (cmd) {
     case "accept":
-      msg = `用户验收通过：「${it.title}」。请按 herdr-todo skill 的“验收收尾”处理，做完用一句话告诉用户。`;
+      msg = messages.accept(it.title);
       break;
     case "confirm":
-      msg = `用户在面板确认了：「${it.title}」，请重读 todo.md 后处理。`;
+      msg = messages.confirm(it.title);
       break;
-    case "comment": {
-      const nth = it.nth ? ` --nth ${it.nth}` : "";
-      msg = `用户评论了「${it.title}」：${note}。已记在 todo.md 这条事项下（用户评论（${date}，待处理））。请处理：需要的话改事项、调整派发，或者走 #介入 请用户再定；处理完运行 bun "${import.meta.dir}/comment.js" done "<这条事项现在的整行>"${nth} "<一句话回复>"，用户会在面板上看到已处理和你的回复。`;
+    case "comment":
+      msg = messages.comment(it.title, note, date, import.meta.dir, it.nth);
       break;
-    }
     case "reject": {
       const ag = it.agent && JSON.parse(run("hc", "ls", "--json")).terminals.find((t) => t.address === it.agent && t.state === "live");
       if (ag && !blocked(ag)) {
         run("bun", `${import.meta.dir}/dispatch.js`, it.line, "--nth", String(it.nth), "--to", it.agent);
         return `已发回原会话 ${it.agent}`;
       }
-      const reason = ag ? `原会话 ${it.agent} 正停在对话框上` : "原会话已经结束";
+      const reason = ag ? ui[config.lang].originalBlocked(it.agent) : ui[config.lang].originalEnded;
       if (ag) console.error(`${reason}（blocked），改为通知负责会话`);
-      msg = `用户打回了「${it.title}」，意见：${note}。${reason}，请重读 todo.md 后安排。`;
+      msg = messages.reject(it.title, note, reason);
       break;
     }
   }
@@ -131,7 +131,7 @@ if (import.meta.main) {
   try {
     const config = readConfig();
     const args = readArgs(process.argv.slice(2));
-    const { it, date } = await writeItem(args, config.todoFile);
+    const { it, date } = await writeItem(args, config);
     console.log(`「${it.title}」已写入 todo.md`);
     console.log(notify(args.cmd, it, args.note, date, config));
   } catch (err) {
