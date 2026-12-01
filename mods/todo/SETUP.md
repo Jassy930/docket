@@ -31,7 +31,7 @@ If the name is taken, choose an unused `NAME` and reset `MOD="$APP/mods/$NAME"`.
 mkdir -p "$APP/mods" && mkdir "$MOD" && cp -R "$SRC/." "$MOD/"
 ```
 
-An existing directory makes `mkdir "$MOD"` fail. Stop and resolve the name before continuing. Run `herdr-app check "$MOD"` on the installed folder and require exit 0.
+An existing directory makes `mkdir "$MOD"` fail. Stop and resolve the name before continuing. Run `herdr-app check "$MOD"` on the installed folder and require exit 0. On first install, Herdr reads `"place": "right"` from `mod.json` and adds the Tasks sidebar to the right of the current personal layout. Confirm it appears, then run `herdr-app status`. Record its `layout` field and the installed mod folder name for removal.
 
 ## 3. Choose language and task file
 
@@ -157,4 +157,15 @@ bun "$MOD/bin/setup.js" status
 herdr-app check "$MOD"
 ```
 
-Report the installed mod path, config and cache, actual task and archive locations, rendered skill and role paths, links created or skipped, and the outcomes of both optional steps. To uninstall, remove the recorded mod directory and only the links that point to this rendered skill (check with `readlink`, then `unlink`). Back up wanted data before deleting the data home, which may contain the task file and archive. External task files and archives stay at their chosen locations. Perform removal only on request.
+Report the installed mod path, config and cache, actual task and archive locations, rendered skill and role paths, links created or skipped, and the outcomes of both optional steps. Include the layout name from step 2. Perform the following steps only when the user asks to uninstall.
+
+1. Run `herdr-app status` in the target window's environment. Use its `layout` value as `LAYOUT` for the current personal layout. If the user switched layouts after installation, also check the layout recorded in step 2. For each layout containing the sidebar, back up its file before editing.
+
+   ```sh
+   FILE="$APP/layouts/$LAYOUT.json"
+   BACKUP=$(mktemp "$APP/layout-backup.XXXXXX") && cp -p "$FILE" "$BACKUP"
+   ```
+
+2. In the layout file's top-level `children` array, remove the entire sidebar block whose `content.mod` exactly matches the installed folder name (including any rename). Preserve its siblings and other layout settings. Save the layout. For the active layout, wait for Herdr to reload and the sidebar to disappear. If its Progress tab or quick-add dialog is open, close that view too.
+3. Remove the recorded mod directory. For each installed skill link, confirm the target with `readlink`, then `unlink` it. Back up wanted tasks and archives before deleting the data home. External task files and archives stay at their chosen locations.
+4. Run `herdr-app status` again after the reload and confirm the JSON contains `"errors": []`. If it reports `mod … does not exist`, check the active and recorded layouts for any remaining reference to the installed name. Report any remaining errors and the layout backup path.

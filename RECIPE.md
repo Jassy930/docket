@@ -30,6 +30,8 @@ The setup helper renders templates for the user's language, task path and mod ve
 
 `herdr-app check` exercises the initial views with sample data. In a live sidebar, populate the agent cache on load and refresh the target machine when opening the dispatch menu. The installer must preserve existing mod names and skill links. On a name clash, change the copied folder, `MOD_NAME` and both palette targets together. Keep cli helpers in the installed mod directory.
 
+On first install, `"place": "right"` adds a sidebar block to the active personal layout. Deleting the mod folder while that block remains leaves a missing-mod error and can trigger “Could not watch the task file”. On uninstall, back up `layouts/<layout>.json`, remove the root `children` block whose `content.mod` matches the installed name, then remove the mod folder. After reload, `herdr-app status` should show `"errors": []`.
+
 Use the exact Markdown line, indentation and occurrence index to distinguish duplicate tasks. Respect unresolved dependencies and confirmation tags. Re-read before writing. A pending decision or a worker in a dialog can require user action. Only the sidebar manages reminders, archival and scheduled cleanup. After three days a completed top-level block can move to the monthly archive unless an open item still depends on an ID inside it. At sidebar startup and after midnight, `policy.autoCleanup` defaults to `true` and eligible managed tabs close. When set to `false`, the sidebar passes `--dry-run` and logs the candidates.
 
 ## Done when

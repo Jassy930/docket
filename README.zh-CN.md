@@ -4,7 +4,7 @@
 
 Herdr 的事项侧栏。一份 Markdown 清单就能记待办、把事项派给已安装的 agent，并在同一窗口查看和验收结果。点“进展”能看到哪些事项有前置依赖、哪些正在等你处理。
 
-![预览占位图](preview.png)
+![Herdr 事项面板演示数据截图](preview.png)
 
 ## 核心概念
 
@@ -23,6 +23,6 @@ Herdr 的事项侧栏。一份 Markdown 清单就能记待办、把事项派给�
 
 ## 卸载
 
-按安装汇报里的路径，移除安装的 mod 文件夹，并用 `readlink` 核对后解除各个 skill 目录里本次建立的 `herdr-todo` 链接。要保留事项就先备份事项文件和旁边的 `archive/`，再移除数据目录（默认 `~/.config/herdr-todo`，可用 `HERDR_TODO_HOME` 指定）。自己放在数据目录外的事项文件和归档会留在原处。
+按安装汇报找到个人布局，先备份布局文件并移除事项侧栏块。等侧栏消失后，再移除安装的 mod 文件夹，并用 `readlink` 核对后解除各个 skill 目录里本次建立的 `herdr-todo` 链接。要保留事项就先备份事项文件和旁边的 `archive/`，再移除数据目录（默认 `~/.config/herdr-todo`，可用 `HERDR_TODO_HOME` 指定）。自己放在数据目录外的事项文件和归档会留在原处。最后运行 `herdr-app status`，确认 `"errors": []`。[卸载步骤](mods/todo/SETUP.zh-CN.md#9-汇报与卸载说明)
 
 [MIT 许可证](LICENSE)

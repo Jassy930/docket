@@ -4,7 +4,7 @@
 
 A Herdr sidebar for a Markdown task list. Add a task while you work, dispatch it to an installed agent, and review its result in the same window. Open **Progress** to see which tasks depend on each other and which need your attention.
 
-![Preview placeholder](preview.png)
+![Herdr Tasks with demo data](preview.png)
 
 ## How tasks work
 
@@ -23,6 +23,6 @@ The guide checks Bun, Herdr and hc, discovers available agents, and records your
 
 ## Uninstall
 
-Use the paths in the install report. Remove the installed mod folder and the `herdr-todo` links created in your agents' skill directories. Use `readlink` to identify each link before unlinking it. Back up the task file and adjacent `archive/` if you want to keep them, then remove the data directory (default `~/.config/herdr-todo`, override `HERDR_TODO_HOME`). A task file chosen outside that directory and its archive remain in place.
+Use the layout and paths in the install report. Back up the personal layout and remove its Tasks sidebar block first. Once the sidebar disappears, remove the installed mod folder and the `herdr-todo` links created in your agents' skill directories. Use `readlink` to identify each link before unlinking it. Back up the task file and adjacent `archive/` if you want to keep them, then remove the data directory (default `~/.config/herdr-todo`, override `HERDR_TODO_HOME`). A task file chosen outside that directory and its archive remain in place. Run `herdr-app status` and confirm `"errors": []`. [Uninstall steps](mods/todo/SETUP.md#9-hand-over-and-explain-removal)
 
 [MIT license](LICENSE)

@@ -31,7 +31,7 @@ MOD="$APP/mods/$NAME"
 mkdir -p "$APP/mods" && mkdir "$MOD" && cp -R "$SRC/." "$MOD/"
 ```
 
-目标已存在时 `mkdir "$MOD"` 会失败，先处理重名再继续。对安装副本运行 `herdr-app check "$MOD"`，确认退出码为 0。
+目标已存在时 `mkdir "$MOD"` 会失败，先处理重名再继续。对安装副本运行 `herdr-app check "$MOD"`，确认退出码为 0。首次安装时，Herdr 会按 `mod.json` 的 `"place": "right"` 把事项侧栏加到当前个人布局的右侧。确认侧栏出现，再运行 `herdr-app status`，把返回的 `layout` 和实际安装的 mod 目录名记入安装汇报，供卸载时使用。
 
 ## 3. 选择语言和事项文件
 
@@ -157,4 +157,15 @@ bun "$MOD/bin/setup.js" status
 herdr-app check "$MOD"
 ```
 
-列出已安装的 mod、配置、缓存、实际事项和归档路径、渲染的 skill 和角色文件、已建和跳过的链接，以及两个可选步骤的结果。卸载时移除记录的 mod 目录，只对用 `readlink` 确认指向这份 skill 的链接执行 `unlink`。删除数据目录前备份要保留的事项及归档。自行选择的外部事项文件和归档留在原处。用户要求卸载时才执行删除。
+列出已安装的 mod、配置、缓存、实际事项和归档路径、渲染的 skill 和角色文件、已建和跳过的链接，以及两个可选步骤的结果。一并记录第 2 步的布局名。用户要求卸载时才执行以下步骤。
+
+1. 在目标窗口对应的环境里运行 `herdr-app status`，用返回的 `layout` 设置当前个人布局名 `LAYOUT`。如果安装后切换过布局，也查看第 2 步记录的布局。对每份含该侧栏的布局文件，先备份，再编辑。
+
+   ```sh
+   FILE="$APP/layouts/$LAYOUT.json"
+   BACKUP=$(mktemp "$APP/layout-backup.XXXXXX") && cp -p "$FILE" "$BACKUP"
+   ```
+
+2. 在布局文件顶层的 `children` 数组中，删除 `content.mod` 与实际安装目录名完全相同的整个侧栏块。安装时改过名就用改后的名字，保留相邻块和其他布局设置。保存布局。对当前显示的布局，等 Herdr 重新加载并确认右侧栏已消失。如果还开着该 mod 的“项目进展”tab 或“新建事项”弹窗，也先关闭对应视图。
+3. 移除安装汇报里记录的 mod 目录。用 `readlink` 核对每个已安装的 skill 链接后，再用 `unlink` 解除链接。删除数据目录前备份要保留的事项和归档。数据目录外的事项文件和归档留在原处。
+4. 布局重新加载后，再运行 `herdr-app status`，确认 JSON 中为 `"errors": []`。若仍报 `mod … does not exist`，按实际安装名排查当前布局和安装汇报中的布局是否残留引用。汇报剩余错误和布局备份路径。
