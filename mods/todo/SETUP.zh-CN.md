@@ -129,7 +129,7 @@ hc label "$TERMINAL" todo.role=hub
 bun "$MOD/bin/lead.js" "$HUB" --role hub
 ```
 
-任命项目 leader 时，给 `policy.leaderAgent` 选定的会话 `roles/leader.md` 的绝对路径，打上 `todo.role=lead`。用户要启动已配置的联络员时用 `bun "$MOD/bin/decide.js" start-liaison "$SPACE"`，首条任务会包含角色路径。
+任命项目 leader 时，把 `$DATA/skill/roles/leader.md` 的绝对路径给 `policy.leaderAgent` 选定的会话，请它执行“上岗清单”。leader 会先查现任，再登记自己的角色。已配置且缺少联络员时，leader 负责启动，联络员的首条任务会包含自己的角色说明路径。
 
 ## 8. 可选真实冒烟，先征得同意
 

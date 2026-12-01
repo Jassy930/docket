@@ -3,10 +3,10 @@
 //   bun bin/decide.js ask "<事项整行原文>" [--nth N]          leader 用：通知本项目的联络员
 //   bun bin/decide.js answer "<事项整行原文>" [--nth N] "<决定>"
 //   bun bin/decide.js start-liaison <space>                  在这个 space 里启动配置的联络员并打上 todo.role=liaison
-import { tags, protocol, promptLine, wake, ui } from "../i18n.js";
+import { tags, protocol, promptLine, wakeMessages, ui } from "../i18n.js";
 import { parse, unflag, addPromptLine, ymd, slug } from "../todo.js";
 import { findRole, projectFolder, findOwner } from "./lead.js";
-import { readAgentCache, readConfig, localMachine, skillDir } from "./config.js";
+import { readAgentCache, readConfig, localMachine, leaderGuide, liaisonGuide } from "./config.js";
 import { launchArgs } from "../agents.js";
 
 const config = readConfig();
@@ -46,7 +46,7 @@ if (cmd === "start-liaison") {
   if (!sp) die(words.unknownSpace(line));
   const had = findRole(sp, "liaison");
   if (had) die(`${sp.name} 已经有联络员 ${had}`, 2);
-  const task = words.liaisonTask(sp.name, import.meta.path, slug(sp.name), tag, `${skillDir}/roles/liaison.md`);
+  const task = words.liaisonTask(sp.name, import.meta.path, slug(sp.name), tag, liaisonGuide);
   let launch;
   try {
     const cache = readAgentCache(config.lang);
@@ -92,7 +92,7 @@ if (cmd === "ask") {
   const sp = spaceOf(it);
   const liaison = sp && findRole(sp, "liaison");
   if (!liaison) die(words.missingLiaison(sp?.name ?? (it.space ?? it.group ?? "—"), tag), 2);
-  send(liaison, words.askLiaison(it.title, import.meta.path, slug(sp.name)));
+  send(liaison, words.askLiaison(it.title, import.meta.path, slug(sp.name), liaisonGuide));
   console.log(JSON.stringify({ notified: liaison }));
   process.exit(0);
 }
@@ -111,5 +111,5 @@ for (let i = 0; i < 3 && !wrote; i++) {
 }
 if (!wrote) die("todo.md 一直在被改，决定没有写回，请稍后重试");
 const leader = leaderOf(it);
-if (leader) send(leader, wake[config.lang].decision(it.title, decision));
+if (leader) send(leader, wakeMessages(config.lang, leaderGuide).decision(it.title, decision));
 console.log(JSON.stringify({ written: true, notified: leader }));

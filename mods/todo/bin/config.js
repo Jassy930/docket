@@ -26,6 +26,9 @@ export const localMachine = hostname();
 export const configFile = join(dataHome, "config.json");
 export const skillDir = join(dataHome, "skill");
 
+export const leaderGuide = join(skillDir, "roles/leader.md");
+export const liaisonGuide = join(skillDir, "roles/liaison.md");
+
 export function skillStatus() {
   let renderedVersion = null;
   try {
@@ -66,5 +69,5 @@ export function readAgentCache(lang = language()) {
 if (import.meta.main) {
   const config = readConfig();
   mkdirSync(dataHome, { recursive: true });
-  console.log(JSON.stringify({ config, localMachine, cacheFile, todoDir: dirname(config.todoFile), skill: skillStatus() }));
+  console.log(JSON.stringify({ config, localMachine, cacheFile, leaderGuide, todoDir: dirname(config.todoFile), skill: skillStatus() }));
 }

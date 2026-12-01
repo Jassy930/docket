@@ -10,7 +10,7 @@ import {
 import { parse, toggle, remove, unflag, setAgent, addPromptLine, addComment, add, ymd, isDue, dueLabel, findSpace, withSpace, slug, keyOf } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
-import { ui, protocol, tags, kinds, localTag, promptLine, wake } from "./i18n.js";
+import { ui, protocol, tags, kinds, localTag, promptLine, wakeMessages } from "./i18n.js";
 
 const MOD_NAME = "todo";
 
@@ -59,8 +59,9 @@ export default class Todo extends View {
       try {
         const r = await exec("bun", [`${this.dir}/bin/config.js`], { cwd: this.dir });
         if (r.code !== 0) throw new Error(r.stderr.trim() || r.stdout.trim());
-        const { config, localMachine, cacheFile, todoDir, skill } = JSON.parse(r.stdout);
+        const { config, localMachine, cacheFile, todoDir, skill, leaderGuide } = JSON.parse(r.stdout);
         this.config = config;
+        this.wake = wakeMessages(config.lang, leaderGuide);
         this.skillMatches = skill.matches;
         this.setLanguage(config.lang);
         this.initInputs(cx);
@@ -202,7 +203,7 @@ export default class Todo extends View {
   // Commit the file edit before waking the owner to dispatch it.
   confirm(cx, it) {
     this.edit(cx, (s) => unflag(s, it.line, it.nth, tags.approval),
-      (cx) => this.notifyOwner(cx, it, wake[this.lang].confirm(it.title)));
+      (cx) => this.notifyOwner(cx, it, this.wake.confirm(it.title)));
   }
 
   // 通知负责这条事项的会话：所在 space 的项目负责会话（bin/lead.js），没有就通知中枢会话。
@@ -222,7 +223,7 @@ export default class Todo extends View {
   accept(cx, it) {
     const key = keyOf(it);
     this.edit(cx, (s) => { const cur = this.byKey(s, key); return cur ? toggle(s, cur.line, cur.nth, ymd(new Date())) : s; },
-      (cx) => this.notifyOwner(cx, it, wake[this.lang].accept(it.title)));
+      (cx) => this.notifyOwner(cx, it, this.wake.accept(it.title)));
   }
 
   // Removing a tag can make two item lines identical. Dispatch with the new occurrence index.
@@ -247,7 +248,7 @@ export default class Todo extends View {
       this.rejecting = null;
       const ag = agents().find((a) => a.address === it.agent);
       if (ag && ag.status !== "blocked") this.dispatch(cx, updated, { to: it.agent });
-      else this.notifyOwner(cx, it, wake[this.lang].reject(it.title, note, ag ? this.ui.originalBlocked(it.agent) : this.ui.originalEnded));
+      else this.notifyOwner(cx, it, this.wake.reject(it.title, note, ag ? this.ui.originalBlocked(it.agent) : this.ui.originalEnded));
     });
   }
 
@@ -363,7 +364,7 @@ export default class Todo extends View {
     this.edit(cx, (s) => { const cur = this.byKey(s, key); return cur ? addComment(s, cur.line, cur.nth, date, note, this.lang) : s; }, (cx) => {
       this.cmt.set_value("");
       this.commenting = null;
-      this.notifyOwner(cx, it, wake[this.lang].comment(it.title, note, date, `${this.dir}/bin`, it.nth));
+      this.notifyOwner(cx, it, this.wake.comment(it.title, note, date, `${this.dir}/bin`, it.nth));
     });
   }
 

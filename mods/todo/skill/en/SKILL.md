@@ -1,11 +1,13 @@
 ---
 name: herdr-todo
-description: Use when the user wants to remember a task, add a to-do, see what is due, or update their Herdr task list.
+description: Use to record or review Herdr tasks. When the user says “take charge of this project” or “you are the leader of this space”, or the session receives an hc from= report or a panel confirmation, decision, comment, return or acceptance message, read “Taking ownership” in roles/leader.md.
 metadata:
   version: "{{VERSION}}"
 ---
 
 # Herdr task list
+
+When appointed project leader, or when a worker report (`<hc from=…>`) or panel event arrives, read “Taking ownership” in `{{SKILL_DIR}}/roles/leader.md`. A new leader takes up the role. An existing owner rebuilds state from the file and live session list, then follows the section for that event.
 
 Read `{{TODO_FILE}}` before editing. For “remind me to …”, append an unchecked item. For “what's left?”, list open items with their dates and blockers. Change the requested lines only. The panel watches this file and other sessions may be editing it.
 

@@ -1,11 +1,13 @@
 ---
 name: herdr-todo
-description: 用户说“记一下”“加个待办”“看看还有什么要做”，或要在 Herdr 里查看、勾选、整理个人事项时使用。
+description: 在 Herdr 里记待办、查看或整理事项时使用。用户说“你来负责这个项目”“你是这个 space 的 leader”，或会话收到带 hc from= 的汇报、面板确认、拍板、评论、打回或验收通知时，读 roles/leader.md 的“上岗清单”。
 metadata:
   version: "{{VERSION}}"
 ---
 
 # Herdr 事项清单
+
+用户任命你负责项目、收到 `<hc from=…>` 执行汇报或面板事件时，先读 `{{SKILL_DIR}}/roles/leader.md` 的“上岗清单”。新任 leader 按清单就位，已有负责会话从文件和会话列表恢复进度，再按消息所指章节处理。
 
 先读 `{{TODO_FILE}}`。用户说“记一下”就追加一条未完成事项，说“还有哪些”就列出未完成项、截止日期和阻碍。面板和其他会话也会写这份文件，只改用户点到的行。
 

@@ -129,7 +129,7 @@ hc label "$TERMINAL" todo.role=hub
 bun "$MOD/bin/lead.js" "$HUB" --role hub
 ```
 
-For a project leader, give the session chosen via `policy.leaderAgent` the path to `roles/leader.md` and label it `todo.role=lead` on appointment. To start a requested, configured liaison use `bun "$MOD/bin/decide.js" start-liaison "$SPACE"`. Its first task includes its role path.
+When appointing the session chosen via `policy.leaderAgent`, give it the absolute path to `$DATA/skill/roles/leader.md` and ask it to follow “Taking ownership”. The leader checks for an incumbent, registers its own role and starts a configured liaison if one is missing. The liaison receives its own guide in its first task.
 
 ## 8. Optional live smoke test — ask first
 

@@ -74,22 +74,28 @@ export function threadHeading(entry, lang) {
   return { kind: protocol[lang].kinds[key], meta: translateMeta(entry.meta, protocol.zh, protocol[lang]) };
 }
 
-export const wake = {
-  zh: {
-    confirm: (title) => `${protocol.zh.events.confirm}：「${title}」，请重读 todo.md 后处理。`,
-    accept: (title) => `${protocol.zh.events.accept}：「${title}」。请按 herdr-todo skill 的“验收收尾”处理，做完用一句话告诉用户。`,
-    reject: (title, note, reason) => `${protocol.zh.events.reject}「${title}」，意见：${note}。${reason}，请重读 todo.md 后安排。`,
-    decision: (title, note) => `${protocol.zh.events.decision}「${title}」：${note}。决定已写进 todo.md 这条事项的 prompt，#${tags.intervention} 已去掉，请重读后推进。`,
-    comment: (title, note, date, bin, nth) => `${protocol.zh.events.comment}「${title}」：${note}。已记在 todo.md 这条事项下（${promptHeading("zh", "comment", date, "pending")}）。请处理：需要的话改事项、调整派发，或者走 #${tags.intervention} 请用户再定；处理完运行 bun "${bin}/comment.js" done "<这条事项现在的整行>"${nth ? ` --nth ${nth}` : ""} "<一句话回复>"，用户会在面板上看到已处理和你的回复。`,
-  },
-  en: {
-    confirm: (title) => `${protocol.en.events.confirm} “${title}” in the panel. Reread todo.md and proceed.`,
-    accept: (title) => `${protocol.en.events.accept} “${title}”. Follow the acceptance steps in the herdr-todo skill and report the outcome in one sentence.`,
-    reject: (title, note, reason) => `${protocol.en.events.reject} “${title}” for changes: ${note}. ${reason}. Reread todo.md and arrange the follow-up.`,
-    decision: (title, note) => `${protocol.en.events.decision} “${title}”: ${note}. The decision is in the item's prompt in todo.md. Its #${protocol.en.tags.intervention} tag has been removed. Reread it and proceed.`,
-    comment: (title, note, date, bin, nth) => `${protocol.en.events.comment} “${title}”: ${note}. The comment is pending under this item in todo.md (${date}). Update the item or its assignment as needed, or use #${protocol.en.tags.intervention} to request a decision. Then run bun "${bin}/comment.js" done "<current full item line>"${nth ? ` --nth ${nth}` : ""} "<one-sentence reply>" so the user sees the resolution and reply.`,
-  },
-};
+function guideSection(lang, file, section) {
+  return lang === "zh" ? `见「${file}」中的“${section}”。` : `See “${section}” in \`${file}\`.`;
+}
+
+export function wakeMessages(lang, leaderGuide) {
+  const { events, tags } = protocol[lang];
+  const see = (section) => guideSection(lang, leaderGuide, section);
+  if (lang === "zh") return {
+    confirm: (title) => `${events.confirm}：「${title}」。请重读事项并核对确认标签。${see("确认与派发")}`,
+    accept: (title) => `${events.accept}：「${title}」。核对勾选状态，收尾后向用户汇报。${see("验收收尾")}`,
+    reject: (title, note, reason) => `${events.reject}「${title}」，意见：${note}。${reason}。请重读已保存的意见。${see("打回后续办")}`,
+    decision: (title, note) => `${events.decision}「${title}」：${note}。请核对事项中的决定及 #${tags.intervention} 的状态。${see("用户拍板")}`,
+    comment: (title, note, date, bin, nth) => `${events.comment}「${title}」：${note}。请处理${promptHeading(lang, "comment", date, "pending")}，再运行 bun "${bin}/comment.js" done "<事项当前整行>"${nth ? ` --nth ${nth}` : ""} "<一句话回复>"。${see("处理评论")}`,
+  };
+  return {
+    confirm: (title) => `${events.confirm} “${title}” in the panel. Reread the item and check its approval tag. ${see("Confirmation and dispatch")}`,
+    accept: (title) => `${events.accept} “${title}”. Verify the checked item and report after wrap-up. ${see("Acceptance and cleanup")}`,
+    reject: (title, note, reason) => `${events.reject} “${title}” for changes: ${note}. ${reason}. Reread the saved feedback. ${see("Requested changes")}`,
+    decision: (title, note) => `${events.decision} “${title}”: ${note}. Check the recorded decision and the #${tags.intervention} tag. ${see("User decisions")}`,
+    comment: (title, note, date, bin, nth) => `${events.comment} “${title}”: ${note}. Address the pending comment (${date}), then run bun "${bin}/comment.js" done "<current full item line>"${nth ? ` --nth ${nth}` : ""} "<one-sentence reply>". ${see("Handling comments")}`,
+  };
+}
 
 export const ui = {
   zh: {
@@ -234,7 +240,7 @@ export const ui = {
     dispatchHeld: (tag) => `这条带 #${tag}，用户确认（去掉标签）之后才能派发`,
     missingLiaison: (space, tag) => `${space} 没有联络员（bun bin/decide.js start-liaison <space> 可以启动一个）。事项已经是 #${tag}，面板会提醒用户`,
     liaisonTask: (space, script, token, tag, role) => `你是 ${space} 项目的联络员。请先读 ${role}，用 bun "${script}" list --space "${token}" 查看本项目的 #${tag} 事项，向用户说明背景、选项和建议。用户决定后，用同一脚本的 answer 命令写回事项。`,
-    askLiaison: (title, script, token) => `新的待拍板事项：「${title}」。请用 bun "${script}" list --space ${token} 看上下文，整理好等用户来。`,
+    askLiaison: (title, script, token, guide) => `新的待拍板事项：「${title}」。请用 bun "${script}" list --space "${token}" 查看事项。${guideSection("zh", guide, "待拍板事项")}`,
   },
   en: {
     tasks: "Tasks",
@@ -378,7 +384,7 @@ export const ui = {
     dispatchHeld: (tag) => `This task has #${tag}. The user must confirm it before dispatch.`,
     missingLiaison: (space, tag) => `No liaison in ${space}. Use bun bin/decide.js start-liaison <space> to start one. The panel displays the #${tag} item.`,
     liaisonTask: (space, script, token, tag, role) => `You are the liaison for ${space}. Read ${role} first. Run bun "${script}" list --space "${token}" to review #${tag} items. Explain the context, options and recommendation to the user, then record their decision with the same script's answer command.`,
-    askLiaison: (title, script, token) => `A decision is needed on “${title}”. Run bun "${script}" list --space ${token} and prepare the options for the user.`,
+    askLiaison: (title, script, token, guide) => `A decision is needed on “${title}”. Run bun "${script}" list --space "${token}" to review the item. ${guideSection("en", guide, "Pending decisions")}`,
   },
 };
 

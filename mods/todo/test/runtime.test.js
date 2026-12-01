@@ -243,6 +243,48 @@ test("language falls back to LANG only when the config omits it", () => {
   expect(language()).toBe("en");
 });
 
+for (const lang of ["en", "zh"]) {
+  test(`delivered ${lang} wake messages refer to sections in the rendered role guides`, () => {
+    sessions();
+    const stateFile = join(root, "state.json");
+    const state = JSON.parse(read(stateFile));
+    const liaison = { address: "sample-liaison", state: "live", labels: { "todo.role": "liaison" } };
+    state.terminals.push(liaison);
+    state.spaces[0].tabs.push({ terminals: [{ terminal: liaison.address }] });
+    writeFileSync(stateFile, JSON.stringify(state));
+    save("config.json", { lang, hubSpace: "inbox", policy: { liaisonAgent: "reader" } });
+    expect(cli("setup", "render-skill").code).toBe(0);
+
+    const { tags, events } = protocol[lang];
+    const cases = [
+      ["item", "confirm", tags.approval, "confirm"],
+      ["item", "accept", tags.acceptance, "accept"],
+      ["item", "reject", tags.acceptance, "reject", "Fix the title"],
+      ["item", "comment", null, "comment", "Check the index"],
+      ["decide", "answer", tags.intervention, "decision", "Use the draft"],
+      ["decide", "ask", tags.intervention, "ask"],
+    ];
+    const leaderGuide = JSON.parse(cli("config").out).leaderGuide;
+    expect(leaderGuide).toBe(join(data, "skill/roles/leader.md"));
+    for (const [script, command, tag, event, ...notes] of cases) {
+      const line = task + (tag ? " #" + tag : "");
+      writeFileSync(join(data, "todo.md"), line + "\n");
+      expect(cli(script, command, line, ...notes).code).toBe(0);
+      const { to, message } = JSON.parse(read(join(root, "sent.jsonl")).trimEnd().split("\n").at(-1));
+      expect(to).toBe(event === "ask" ? liaison.address : "sample-hub");
+      const ref = lang === "en"
+        ? message.match(/See “(?<heading>[^”]+)” in `(?<file>[^`]+)`\.$/u)
+        : message.match(/见「(?<file>[^」]+)」中的“(?<heading>[^”]+)”。$/u);
+      expect(ref).not.toBeNull();
+      const { file, heading } = ref.groups;
+      expect(file).toBe(event === "ask" ? join(data, "skill/roles/liaison.md") : leaderGuide);
+      const section = read(file).split(/^## /m).find(s => s.startsWith(heading + "\n"));
+      expect(section).toBeDefined();
+      expect(section).toContain(event === "ask" ? "#" + tags.intervention : events[event]);
+    }
+  });
+}
+
 test("English CLI events write readable threads and wake the owner in English", () => {
   sessions();
   save("config.json", { lang: "en", hubSpace: "inbox" });

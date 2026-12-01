@@ -2,8 +2,8 @@
 // bun bin/item.js accept|reject|confirm|comment "<整行>" [--nth N] [意见或评论]
 // bun bin/item.js accept|reject|confirm|comment --title "<标题关键字>" [--space S] [意见或评论]
 import { parse, toggle, unflag, addPromptLine, addComment, findSpace, slug, ymd } from "../todo.js";
-import { tags, protocol, promptLine, wake, ui } from "../i18n.js";
-import { readConfig } from "./config.js";
+import { tags, protocol, promptLine, wakeMessages, ui } from "../i18n.js";
+import { readConfig, leaderGuide } from "./config.js";
 import { findOwner } from "./lead.js";
 
 const usage = '用法：bun bin/item.js accept|reject|confirm|comment ("<整行>" [--nth N] 或 --title "<关键字>" [--space S]) [意见或评论]';
@@ -93,7 +93,7 @@ function run(...argv) {
 const blocked = (t) => (t.status?.state ?? t.status) === "blocked";
 
 function notify(cmd, it, note, date, config) {
-  const messages = wake[config.lang];
+  const messages = wakeMessages(config.lang, leaderGuide);
   let msg;
   switch (cmd) {
     case "accept":
