@@ -55,7 +55,7 @@ export function readConfig() {
     todoFile,
     hubSpace: saved?.hubSpace ?? "todo-hub",
     agents,
-    policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", ...saved?.policy },
+    policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", autoCleanup: true, ...saved?.policy },
     configured: saved !== null,
   };
 }

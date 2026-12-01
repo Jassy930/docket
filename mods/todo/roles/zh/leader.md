@@ -44,7 +44,7 @@ bun '{{BIN}}/dispatch.js' "<事项整行原文>" --to "<原终端>"
 
 更换执行者或项目 leader 后，确认交接完成、旧会话收尾完毕且已卸任，再关闭被替换的专用 tab。关闭前从 `herdr-app ls` 核对 tab ID、分屏和子会话，再查未完成事项的 `agent:` 引用。现任 leader、联络员、中枢、仍被未完成事项引用的会话，以及用户自己开的会话都要保留。只有整张 tab 都可以关闭时，才用 `herdr-app do tab.close --id "$TAB_ID" --confirmed true`。
 
-侧栏在启动和跨过零点时运行 `bun '{{BIN}}/cleanup.js' --dry-run`，列出符合清理条件的遗留 tab。实际关闭由负责会话按上述规则完成。
+侧栏在启动和跨过零点时运行 `bun '{{BIN}}/cleanup.js'`。配置中的 `policy.autoCleanup` 默认为 `true`，会实际关闭符合条件的受管 tab。设为 `false` 时，侧栏传入 `--dry-run`，只在面板日志的 `wouldClose` 中列出候选。
 
 ## 选 agent
 

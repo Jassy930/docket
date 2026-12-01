@@ -130,7 +130,7 @@ export default class Todo extends View {
     for (const script of ["archive", "cleanup"]) {
       try {
         const args = [`${this.dir}/bin/${script}.js`];
-        if (script === "cleanup") args.push("--dry-run");
+        if (script === "cleanup" && this.config.policy.autoCleanup !== true) args.push("--dry-run");
         const r = await exec("bun", args, { cwd: this.dir, timeout: 30_000 });
         if (r.code !== 0) console.log(`todo: ${script} failed`, r.stderr || r.stdout);
         else if (script === "cleanup") console.log("todo: cleanup", r.stdout.trim());

@@ -60,6 +60,8 @@ bun -e 'const c=await Bun.file(process.argv[1]).json(); for (const [m,s] of Obje
 
 问默认执行 agent、项目 leader、是否要联络员、中枢 space 名、各 agent 并发上限，以及一句派发规则。询问是否沿用 agent 自带权限模式（默认）。`extraArgs` 默认留空，只有用户明确选了具体权限参数才填。选择和限额均使用已安装的 **key**，未写上限就是不限。
 
+问用户是否让侧栏在启动和跨零点时自动关闭符合条件的受管 tab（默认开启）。把 `policy.autoCleanup` 设为 `true` 会实际关闭，设为 `false` 只在日志中列出候选。侧栏加载时读取这个设置。以后修改时，保存后用 `touch "$MOD/main.js"` 重新加载。Herdr 关闭一个 space 的最后一张 tab 时也会关闭该 space。
+
 用编辑器把答复写入 `$DATA/config.json`，例如 `"${EDITOR:-vi}" "$DATA/config.json"`。新文件可参考下例，替换为实际语言、绝对路径和 key。已有配置只改商定的字段。
 
 ```json
@@ -73,6 +75,7 @@ bun -e 'const c=await Bun.file(process.argv[1]).json(); for (const [m,s] of Obje
     "defaultAgent": "<installed key>",
     "leaderAgent": "<installed key>",
     "liaisonAgent": null,
+    "autoCleanup": true,
     "limits": {},
     "guide": ""
   }

@@ -44,7 +44,7 @@ On “{{EVENT_accept}}”, verify that the item is checked in the file. Have the
 
 After replacing a worker or leader, finish the handover. Close the outgoing dedicated tab once its work is wrapped up and its role has been released. Before closing, inspect the tab ID, split terminals and child sessions in `herdr-app ls`, and check `agent:` references in open tasks. Preserve current leaders, liaisons, the hub, sessions referenced by unfinished items and sessions the user opened. Run `herdr-app do tab.close --id "$TAB_ID" --confirmed true` only when the whole tab can close.
 
-At startup and when the date rolls past midnight, the sidebar runs `bun '{{BIN}}/cleanup.js' --dry-run` to list leftover tabs eligible for cleanup. The owner closes eligible tabs using the rules above.
+At startup and after midnight, the sidebar runs `bun '{{BIN}}/cleanup.js'`. With `policy.autoCleanup` set to its default of `true`, it closes eligible managed tabs. With `false`, it passes `--dry-run` and lists the candidates under `wouldClose` in the panel log.
 
 ## Choosing an agent
 

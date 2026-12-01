@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +38,9 @@ else if (host === "herdr-app" && cmd === "ls") result = { spaces: state.spaces }
 else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
   appendFileSync(process.env.HOME + "/launch.json", arg);
   result = { terminal: "sample-worker", tab: "sample-tab" };
+} else if (host === "herdr-app" && cmd === "do" && sub === "tab.close") {
+  appendFileSync(process.env.HOME + "/closed.jsonl", arg + "\\n");
+  result = {};
 } else if (host === "hc" && cmd === "send") {
   appendFileSync(process.env.HOME + "/sent.jsonl", JSON.stringify({ to: sub, message: arg }) + "\\n");
   result = {};
@@ -76,7 +79,7 @@ test("缺少配置时数据随 HOME 或 HERDR_TODO_HOME 走，局部配置补齐
   expect(result.cacheFile).toBe(join(root, ".config/herdr-todo/agents.json"));
   expect(result.config).toMatchObject({
     version: 1, lang: "zh", hubSpace: "todo-hub", configured: false,
-    policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "" },
+    policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", autoCleanup: true },
     agents: { claude: { extraArgs: [], taskArg: null }, antigravity: { extraArgs: [], taskArg: ["-i"] } },
   });
   env.HERDR_TODO_HOME = data;
@@ -226,6 +229,54 @@ test("归档位于自定义事项文件旁，cleanup dry-run 从相同位置读�
   const result = cli("cleanup", "--dry-run");
   expect(result.code).toBe(0);
   expect(JSON.parse(result.out)).toMatchObject({ dryRun: true, closed: [], unmatched: ["sample-decoy"] });
+});
+
+test("panel cleanup previews candidates when disabled and closes eligible tabs by default", async () => {
+  const worker = { address: "sample-done", state: "live", status: "done", labels: { "todo.managed": "1" } };
+  sessions({ workers: [worker] });
+  const stateFile = join(root, "state.json");
+  const state = JSON.parse(read(stateFile));
+  state.spaces[0].tabs.push({ id: "finished-tab", terminals: [{ terminal: worker.address }] });
+  writeFileSync(stateFile, JSON.stringify(state));
+  writeFileSync(join(data, "todo.md"), "- [x] Finished agent:sample-done done:2001-01-02\n");
+
+  mock.module("gpui-kit", () => ({ View: class {}, div: null }));
+  mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null }));
+  mock.module("herdr", () => ({
+    theme: null, appHome: null, knownAgents: null, readTextFile: null, writeTextFile: null,
+    watchFolder: null, checking: null, notify: null, setBadge: null, props: null, closeOverlay: null,
+    focused: null, spaces: null, agents: null, run: null, hc: null,
+    exec: (program, args, { cwd }) => {
+      const r = Bun.spawnSync([program, ...args], { cwd, env });
+      return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+    },
+  }));
+  const { default: Todo } = await import("../main.js");
+  const panel = new Todo();
+  panel.dir = join(import.meta.dir, "..");
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    for (const policy of [{ autoCleanup: false }, {}, { autoCleanup: true }]) {
+      save("config.json", { policy });
+      panel.config = JSON.parse(cli("config").out).config;
+      await panel.archiveAndCleanup();
+      const [prefix, json] = log.mock.lastCall;
+      expect(prefix).toBe("todo: cleanup");
+      const report = JSON.parse(json);
+      const preview = policy.autoCleanup === false;
+      expect(report.dryRun).toBe(preview);
+      expect(report.wouldClose.map(t => t.tab)).toEqual(preview ? ["finished-tab"] : []);
+      expect(report.closed.map(t => t.tab)).toEqual(preview ? [] : ["finished-tab"]);
+      const receipt = Bun.file(join(root, "closed.jsonl"));
+      expect(await receipt.exists()).toBe(!preview);
+      if (!preview) {
+        expect(JSON.parse((await receipt.text()).trim())).toEqual({ id: "finished-tab", confirmed: true });
+        rmSync(receipt.name);
+      }
+    }
+  } finally {
+    log.mockRestore();
+  }
 });
 
 test("language falls back to LANG only when the config omits it", () => {
