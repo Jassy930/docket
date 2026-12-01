@@ -1,0 +1,31 @@
+{
+  "place": "right",
+  "size": 320,
+  "title": "事项",
+  "overlay": {
+    "kind": "dialog",
+    "width": 440
+  },
+  "palette": [
+    {
+      "title": "新建事项",
+      "command": "mod.open",
+      "args": {
+        "name": "todo"
+      },
+      "words": "todo 待办 事项 新增"
+    },
+    {
+      "title": "项目进展",
+      "command": "tab.new",
+      "args": {
+        "mod": "todo",
+        "props": {
+          "view": "projects"
+        },
+        "name": "项目进展"
+      },
+      "words": "todo 待办 事项 项目 进展 依赖 progress"
+    }
+  ]
+}

@@ -1,0 +1,180 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { installedAgents, refreshAgentCache } from "../agents.js";
+
+const bin = join(import.meta.dir, "../bin");
+const task = "- [ ] 校对目录 space:demo";
+const entry = (key, installed = true) => ({
+  key, name: key.toUpperCase(), installed, run: [`sample-${key}`, "--interactive"],
+});
+let root, data, env;
+const save = (name, value) => writeFileSync(join(data, name), JSON.stringify(value));
+const read = (path) => readFileSync(path, "utf8");
+const cli = (name, ...args) => {
+  const r = Bun.spawnSync([process.execPath, join(bin, `${name}.js`), ...args], { cwd: root, env });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+};
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "todo-test-"));
+  data = join(root, "配置 文件");
+  mkdirSync(data);
+  env = { ...process.env, HOME: root, HERDR_TODO_HOME: data, PATH: `${root}:${process.env.PATH}` };
+  // 这些命令只读写临时目录里的模拟会话。
+  const stub = `#!/usr/bin/env bun
+import { appendFileSync, readFileSync } from "node:fs";
+const [cmd, sub, arg] = process.argv.slice(2);
+const host = process.argv[1].split("/").at(-1);
+const state = JSON.parse(readFileSync(process.env.HOME + "/state.json"));
+let result;
+if (host === "hc" && cmd === "ls") result = { terminals: state.terminals };
+else if (host === "hc" && cmd === "get") result = state.terminals.find((t) => t.address === sub);
+else if (host === "herdr-app" && cmd === "ls") result = { spaces: state.spaces };
+else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
+  appendFileSync(process.env.HOME + "/launch.json", arg);
+  result = { terminal: "sample-worker", tab: "sample-tab" };
+} else if (host === "hc" && (cmd === "label" || cmd === "send")) result = {};
+else throw Error("未知测试命令 " + host + " " + cmd);
+console.log(JSON.stringify(result));
+`;
+  for (const name of ["hc", "herdr-app"]) writeFileSync(join(root, name), stub, { mode: 0o755 });
+  writeFileSync(join(data, "todo.md"), task + "\n");
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function sessions({ machine = null, workers = [] } = {}) {
+  const terminals = [
+    { address: "sample-decoy", agent: "claude-code", state: "live", labels: {} },
+    { address: "sample-hub", agent: "other", state: "live", labels: { "todo.role": "hub" } },
+    ...workers,
+  ];
+  const spaces = [
+    { id: "sample-project", name: "demo", machine, tabs: [] },
+    { id: "sample-inbox", name: "inbox", tabs: [{ terminals: terminals.slice(0, 2).map((t) => ({ terminal: t.address })) }] },
+  ];
+  writeFileSync(join(root, "state.json"), JSON.stringify({ terminals, spaces }));
+}
+
+async function cache(machine, entries) {
+  const path = join(data, "agents.json");
+  return refreshAgentCache(machine, entries, path, (p) => Bun.file(p).exists().then((exists) => exists ? Bun.file(p).text() : null),
+    (p, text) => Bun.write(p, text));
+}
+
+test("缺少配置时数据随 HOME 或 HERDR_TODO_HOME 走，局部配置补齐嵌套默认值", () => {
+  delete env.HERDR_TODO_HOME;
+  let result = JSON.parse(cli("config").out);
+  expect(result.config.todoFile).toBe(join(root, ".config/herdr-todo/todo.md"));
+  expect(result.cacheFile).toBe(join(root, ".config/herdr-todo/agents.json"));
+  expect(result.config).toMatchObject({
+    version: 1, lang: "zh", hubSpace: "todo-hub", configured: false,
+    policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "" },
+    agents: { claude: { extraArgs: [], taskArg: null }, antigravity: { extraArgs: [], taskArg: ["-i"] } },
+  });
+  env.HERDR_TODO_HOME = data;
+  save("config.json", { agents: { claude: { extraArgs: ["--plain"] } }, todoFile: "~/示例/board.md", policy: { guide: "校对目录" } });
+  result = JSON.parse(cli("config").out);
+  expect(result.config.todoFile).toBe(join(root, "示例/board.md"));
+  expect(result.config.agents.claude.app).toBe("claude-code");
+  expect(result.config.policy.defaultAgent).toBe("claude");
+  expect(result.config.policy.guide).toBe("校对目录");
+  expect(result.cacheFile).toBe(join(data, "agents.json"));
+});
+
+test("刷新保留各机器的启动命令，菜单仅列已安装并把默认项放首位", async () => {
+  await cache("sample-host", [entry("reader")]);
+  const result = await cache("sample-remote", [entry("other"), entry("writer"), entry("missing", false)]);
+  expect(installedAgents(result, "sample-host", "writer").map((a) => a.key)).toEqual(["reader"]);
+  expect(installedAgents(result, "sample-remote", "writer").map((a) => a.key)).toEqual(["writer", "other"]);
+  expect(JSON.parse(read(join(data, "agents.json"))).machines["sample-host"]).toMatchObject({
+    machine: "sample-host", updatedAt: expect.any(String), agents: [entry("reader")],
+  });
+});
+
+test("派发缺缓存、未安装或机器列表缺 key 时给出刷新方法和可用 key", async () => {
+  sessions();
+  let r = cli("dispatch", task, "--agent", "absent");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("打开一次面板以刷新 agent 列表");
+  expect(r.err).toContain("可用的 key：无");
+  await cache(hostname(), [entry("reader"), entry("absent", false)]);
+  r = cli("dispatch", task, "--agent", "absent");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("可用的 key：reader");
+  sessions({ machine: "sample-remote" });
+  r = cli("dispatch", task, "--agent", "reader");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("可用的 key：无");
+  expect(await Bun.file(join(root, "launch.json")).exists()).toBe(false);
+});
+
+test("dispatch 使用目标机器缓存和两种任务参数形式，按配置的 space 和标签找中枢", async () => {
+  const machine = "sample-remote";
+  sessions({ machine });
+  const worker = entry("writer");
+  await cache(hostname(), [{ ...worker, run: ["local-writer"] }]);
+  await cache(machine, [worker]);
+  const config = { hubSpace: "inbox", policy: { defaultAgent: "writer" } };
+  save("config.json", config);
+  const r = cli("dispatch", task);
+  expect(r.code).toBe(0);
+  expect(JSON.parse(r.out)).toMatchObject({ wrote: true, reportTo: "sample-hub", agent: "writer" });
+  const launched = JSON.parse(read(join(root, "launch.json")));
+  expect(launched.argv).toEqual(worker.run);
+  expect(launched.task).toContain("hc send sample-hub");
+  expect(read(join(data, "todo.md"))).toContain("agent:sample-worker");
+
+  rmSync(join(root, "launch.json"));
+  writeFileSync(join(data, "todo.md"), task + "\n");
+  save("config.json", { ...config, agents: { writer: { extraArgs: ["--plain"], taskArg: ["--message"] } } });
+  expect(cli("dispatch", task, "--agent", "writer").code).toBe(0);
+  const inline = JSON.parse(read(join(root, "launch.json")));
+  expect(inline.argv).toEqual([...worker.run, "--plain", "--message", launched.task]);
+  expect(inline.task).toBeUndefined();
+});
+
+test("并发上限按 hc 的 live 状态和 app 计数，续推已有会话不占新名额", async () => {
+  const worker = { agent: "sample-app", state: "live", address: "sample-active" };
+  const config = { agents: { writer: { app: worker.agent } }, policy: { limits: { writer: 1 } } };
+  save("config.json", config);
+  await cache(hostname(), [entry("writer")]);
+  sessions({ workers: [worker] });
+  const full = cli("dispatch", task, "--agent", "writer");
+  expect(full.code).toBe(1);
+  expect(full.err).toContain("并发上限（1/1）");
+  expect(await Bun.file(join(root, "launch.json")).exists()).toBe(false);
+
+  sessions({ workers: [{ ...worker, state: "finished" }] });
+  expect(cli("dispatch", task, "--agent", "writer").code).toBe(0);
+  rmSync(join(data, "agents.json"));
+  writeFileSync(join(data, "todo.md"), task + "\n");
+  expect(cli("dispatch", task, "--to", "sample-hub").code).toBe(0);
+});
+
+test("联络员默认关闭，启用后按自己的 agent 配置和缓存启动", async () => {
+  expect(cli("decide", "start-liaison", "demo").err).toContain("未配置联络员");
+  const pending = task + " #介入";
+  writeFileSync(join(data, "todo.md"), pending + "\n");
+  expect(cli("decide", "ask", pending).out).toContain("面板会提醒用户");
+  sessions();
+  save("config.json", { policy: { liaisonAgent: "reader" } });
+  await cache(hostname(), [entry("reader")]);
+  expect(cli("decide", "start-liaison", "demo").code).toBe(0);
+  expect(JSON.parse(read(join(root, "launch.json"))).argv).toEqual(entry("reader").run);
+});
+
+test("归档位于自定义事项文件旁，cleanup dry-run 从相同位置读取", () => {
+  const folder = join(root, "示例项目");
+  mkdirSync(folder);
+  save("config.json", { todoFile: "~/示例项目/list.md" });
+  writeFileSync(join(folder, "list.md"), "- [x] 示例归档 done:2001-01-02 agent:sample-hub\n");
+  expect(cli("archive").code).toBe(0);
+  expect(read(join(folder, "archive/2001-01.md"))).toContain("示例归档");
+  expect(read(join(data, "todo.md"))).toBe(task + "\n");
+  sessions();
+  const result = cli("cleanup", "--dry-run");
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out)).toMatchObject({ dryRun: true, closed: [], unmatched: ["sample-decoy"] });
+});

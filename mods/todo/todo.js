@@ -1,0 +1,288 @@
+// todo.md 的纯文本处理，不依赖 herdr；面板（main.js）和派发脚本（bin/dispatch.js）共用，bun test 覆盖。
+// 非事项行（标题、空行、备注）原样保留。
+
+const ITEM = /^(\s*)- \[([ xX])\] (.*)$/;
+const DUE = /(?:^|\s)@(\d{4}-\d{2}-\d{2})(?=\s|$)/;
+export const dueDate = line => DUE.exec(line)?.[1] ?? null;
+const SPACE = /(?:^|\s)space:(\S+)/;
+const AGENT = /(?:^|\s)agent:(\S+)/;
+const DONE = /(?:^|\s)done:(\d{4}-\d{2}-\d{2})(?=\s|$)/; // 完成日期，归档按它算
+// 依赖：被依赖的事项带 id:<短名>，依赖它的事项写 dep:<短名>[,<短名>]。id 全局唯一，可以跨项目。
+const ID = /(?:^|\s)id:(\S+)/;
+const DEP = /(?:^|\s)dep:(\S+)/g;
+// 状态标签：只由面板和主会话增删。
+export const FLAGS = ["待确认", "介入", "待验收"];
+const flagRe = (f) => new RegExp(`(^|\\s)#${f}(?=\\s|$)`, "g");
+// 普通标签：#后面不是纯数字（"#7" 这种 issue 编号留在标题里）。
+const TAG = /(^|\s)#(?!\d+(?=\s|$))([^\s#]+)(?=\s|$)/g;
+
+// 每个事项：line 原文；nth 是同样内容的行里它排第几（0 起），改写时据此精确定位；
+// indent 是行首空白长度（子事项缩进在父事项下）；title 去掉了日期、space、agent 和状态标签；
+// group 是所属顶层事项的 space（按 space 分组时子事项跟着父事项走），没有就是 null；
+// detail 是紧跟在事项下面、缩进更深的非事项行（Markdown 列表项的续行），去掉缩进后用换行连起来，没有就是 ""；
+// 其中以 ">" 开头的行（引用行）是给 agent 的 prompt，单独放进 prompt（去掉 "> "），不算进 detail。
+// detail 给人看，prompt 给 agent：派发时有 prompt 就发“标题 + prompt”，没有才发“标题 + 详情”。
+export function parse(text) {
+  const seen = new Map();
+  const items = [];
+  let group = null;
+  let last = null; // 还在收详情的事项；遇到空行或缩进不够深的行就停
+  const stack = []; // 祖先链，用来算 parent（最近的缩进更浅的事项标题）
+  for (const line of (text ?? "").split("\n")) {
+    const m = ITEM.exec(line);
+    if (!m) {
+      const deeper = last && line.trim() !== "" && /^\s*/.exec(line)[0].length > last.indent;
+      if (!deeper) { last = null; continue; }
+      const txt = line.trim();
+      const key = txt.startsWith(">") ? "prompt" : "detail";
+      const body = key === "prompt" ? txt.replace(/^>\s?/, "") : txt;
+      last[key] += (last[key] ? "\n" : "") + body;
+      const th = key === "prompt" && threadEntry(body);
+      if (th) {
+        last.thread.push(th);
+        if (th.kind === "用户评论") last.comments.push({ date: th.meta.split("，")[0], done: th.meta.includes("已处理"), text: th.text });
+      }
+      continue;
+    }
+    const nth = seen.get(line) ?? 0;
+    seen.set(line, nth + 1);
+    const body = m[3];
+    if (m[1].length === 0) group = SPACE.exec(body)?.[1] ?? null;
+    const tags = [...body.matchAll(TAG)].map((x) => x[2]).filter((x) => !FLAGS.includes(x));
+    const title = body.replace(DUE, "").replace(SPACE, "").replace(AGENT, "").replace(DONE, "")
+      .replace(ID, "").replace(DEP, "").replace(TAG, "$1");
+    while (stack.length && stack.at(-1).indent >= m[1].length) stack.pop();
+    last = {
+      line, nth, indent: m[1].length, done: m[2] !== " ",
+      parent: stack.at(-1)?.title ?? null,
+      title: title.replace(/\s+/g, " ").trim(),
+      detail: "",
+      prompt: "",
+      // prompt 里的对话行（用户评论 / 回复 / 决定 / 验收意见），面板单独显示成“对话”；comments 是其中的用户评论及处理状态。
+      thread: [],
+      comments: [],
+      due: dueDate(body),
+      doneAt: DONE.exec(body)?.[1] ?? null,
+      id: ID.exec(body)?.[1] ?? null,
+      deps: [...body.matchAll(DEP)].flatMap((x) => x[1].split(",")).filter(Boolean),
+      space: SPACE.exec(body)?.[1] ?? null,
+      agent: AGENT.exec(body)?.[1] ?? null,
+      flags: FLAGS.filter((f) => flagRe(f).test(body)),
+      tags,
+      group,
+    };
+    items.push(last);
+    stack.push(last);
+  }
+  return items;
+}
+
+// 依赖没完成的 id 列表：找不到的 id 也算没完成（写错了要能看出来）。
+export function unmetDeps(items, it) {
+  return it.deps.filter((id) => !items.find((x) => x.id === id)?.done);
+}
+
+// 子事项进度：缩进在 items[i] 下面的所有事项里，完成了几个、一共几个。
+export function subProgress(items, i) {
+  let done = 0, total = 0;
+  for (let k = i + 1; k < items.length && items[k].indent > items[i].indent; k++) {
+    total++;
+    if (items[k].done) done++;
+  }
+  return { done, total };
+}
+
+// 依赖图：up[i] 是 items[i] 直接依赖的事项下标，down[i] 是直接依赖 items[i] 的事项下标。找不到的 id 不进图。
+export function depGraph(items) {
+  const byId = new Map();
+  items.forEach((it, i) => it.id && byId.set(it.id, i));
+  const up = items.map((it, i) => it.deps.map((d) => byId.get(d)).filter((k) => k !== undefined && k !== i));
+  const down = items.map(() => []);
+  up.forEach((ks, i) => ks.forEach((k) => down[k].push(i)));
+  return { up, down };
+}
+
+// 从 i 出发沿 edges 能到的所有下标（不含 i 自己），有环也不会死循环。
+export function reach(edges, i) {
+  const seen = new Set();
+  const stack = [...edges[i]];
+  while (stack.length) {
+    const k = stack.pop();
+    if (k === i || seen.has(k)) continue;
+    seen.add(k);
+    stack.push(...edges[k]);
+  }
+  return seen;
+}
+
+// 稳定 key：选中、悬停、打回都用它，不用整行原文（agent 加了 agent:/done:/标签，行就变了）。
+export const keyOf = (it) => it.id ? `id:${it.id}` : `${it.group ?? ""}|${it.parent ?? ""}|${it.title}`;
+
+// 状态优先级：父事项显示自己和未完成子事项里最高的那个（只用于显示，派发、确认仍看事项自己）。
+const RANK = { done: 0, todo: 1, paused: 2, waiting: 3, active: 4, review: 5, blocked: 6 };
+export function effectiveStates(items, own) {
+  return items.map((it, i) => {
+    if (it.done) return "done";
+    let best = own[i];
+    for (let k = i + 1; k < items.length && items[k].indent > it.indent; k++)
+      if (!items[k].done && RANK[own[k]] > RANK[best]) best = own[k];
+    return best;
+  });
+}
+
+// 推进状态（项目进展视图左侧的图标）。agentStatus 是关联 agent 的实时状态，没有或已结束就是 null。
+//   done 完成；blocked 卡住（agent 停在对话框上或 #介入）；review 等验收；
+//   waiting 等待（依赖没完成或 #待确认）；active 推进中；paused 有 agent 但这一轮停了；todo 未开始。
+export function progressState(it, agentStatus, unmet) {
+  if (it.done) return "done";
+  if (agentStatus === "blocked" || it.flags.includes("介入")) return "blocked";
+  if (it.flags.includes("待验收")) return "review";
+  if (unmet.length || it.flags.includes("待确认")) return "waiting";
+  if (agentStatus === "working") return "active";
+  return agentStatus ? "paused" : "todo";
+}
+
+// 对话行：“用户评论（11-26，待处理）：…”“回复（11-26，leader）：…”“决定（…，用户）：…”“验收意见（…）：…”。
+const THREAD = /^(用户评论|回复|决定|验收意见)（([^）]*)）：(.*)$/;
+
+export function threadEntry(line) {
+  const m = THREAD.exec(line);
+  return m && { kind: m[1], meta: m[2], text: m[3] };
+}
+
+// 事项自己的续行（详情 / prompt）范围：[i+1, end)，不含子事项。
+function ownEnd(lines, i) {
+  const indent = /^\s*/.exec(lines[i])[0].length;
+  let j = i + 1;
+  while (j < lines.length && lines[j].trim() !== "" && !ITEM.test(lines[j]) && /^\s*/.exec(lines[j])[0].length > indent) j++;
+  return j;
+}
+
+// 用户评论：记成待处理，留在文件和 git 历史里，下次派发 agent 也能看到。
+export const addComment = (text, line, nth, date, note) =>
+  addPromptLine(text, line, nth, `用户评论（${date}，待处理）：${note}`);
+
+// leader 处理完：这条事项下所有待处理的评论改成已处理，有回复就追加一行“回复（日期，leader）：…”。
+export function resolveComments(text, line, nth, date, reply) {
+  const lines = (text ?? "").split("\n");
+  const i = locate(lines, line, nth);
+  if (i < 0) return text;
+  const end = ownEnd(lines, i);
+  for (let k = i + 1; k < end; k++) lines[k] = lines[k].replace(/(>\s?用户评论（[^），]*)，待处理）/, "$1，已处理）");
+  const out = lines.join("\n");
+  return reply ? addPromptLine(out, line, nth, `回复（${date}，leader）：${reply}`) : out;
+}
+
+// 本地日期，不用 toISOString（那是 UTC，凌晨会差一天）。
+export const ymd = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// 今天到期或已过期、且未完成。
+export const isDue = (it, today) => !it.done && it.due !== null && it.due <= today;
+
+// level: "overdue" | "today" | null。两个日期都按 UTC 解析，相减正好是整天数。
+export function dueLabel(due, today) {
+  const days = Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
+  if (days < 0) return { text: `逾期 ${-days} 天`, level: "overdue" };
+  if (days === 0) return { text: "今天", level: "today" };
+  return { text: days === 1 ? "明天" : due.slice(5), level: null };
+}
+
+// space 名字里可能有空格，写进 space: 时换成 "-"；查找时两边用同一规则比较。
+export const slug = (name) => name.trim().replace(/\s+/g, "-");
+export const findSpace = (spaces, token) => spaces.find((s) => slug(s.name) === token) ?? null;
+
+// 新增时默认关联当前 space；已经手写了 space: 就不动。
+export const withSpace = (title, name) =>
+  !name || SPACE.test(title) ? title : `${title} space:${slug(name)}`;
+
+// 第 nth 次出现的这一行在 lines 里的下标，找不到是 -1。
+function locate(lines, line, nth) {
+  let i = -1;
+  for (let k = 0; k <= nth; k++) { i = lines.indexOf(line, i + 1); if (i < 0) return -1; }
+  return i;
+}
+
+// 按行内容 + 第几次出现定位，不用行号：文件被别人改过、重读后重放同一个操作仍然对得上。
+// 找不到就原样返回（调用方据此跳过写入）。
+function replaceLine(text, line, nth, f) {
+  const lines = (text ?? "").split("\n");
+  const i = locate(lines, line, nth);
+  if (i < 0) return text;
+  lines[i] = f(line);
+  return lines.join("\n");
+}
+
+// 勾上时在行尾记 done:<today>（给了 today 才记），并去掉 #待验收（勾掉就是验收通过）；取消勾选时去掉 done:。
+export const toggle = (text, line, nth = 0, today = null) =>
+  replaceLine(text, line, nth, (l) => {
+    const done = /\[[xX]\]/.test(l);
+    let flipped = l.replace(/\[([ xX])\]/, done ? "[ ]" : "[x]").replace(DONE, "");
+    if (!done) flipped = flipped.replace(/\s#待验收(?=\s|$)/g, "");
+    return !done && today ? `${flipped} done:${today}` : flipped;
+  });
+
+// 在事项自己的详情 / prompt 行末尾（子事项之前）追加一行 prompt："> <note>"。打回意见用它，留在文件和 git 历史里。
+export function addPromptLine(text, line, nth, note) {
+  const lines = (text ?? "").split("\n");
+  const i = locate(lines, line, nth);
+  if (i < 0) return text;
+  const indent = /^\s*/.exec(line)[0].length;
+  let j = i + 1;
+  while (j < lines.length && lines[j].trim() !== "" && !ITEM.test(lines[j]) && /^\s*/.exec(lines[j])[0].length > indent) j++;
+  lines.splice(j, 0, `${" ".repeat(indent + 2)}> ${note.replace(/\s*\n\s*/g, " ")}`);
+  return lines.join("\n");
+}
+
+// 归档：已完成的顶层事项（连同子事项、详情、prompt），完成超过 days 天就移出。
+// 没有 done: 的已完成事项（agent 直接改文件勾掉的）先补记今天，从今天起算。
+// 返回 { text: 留下的内容, moved: { "年-月": "移走的行\n..." } }。
+export function archive(text, today, days = 3) {
+  const lines = (text ?? "").split("\n");
+  // 还有未完成事项依赖的，先不归档，否则依赖会断。
+  const needed = new Set(parse(text).filter((it) => !it.done).flatMap((it) => it.deps));
+  const keep = [];
+  const moved = {};
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^- \[[xX]\] /.exec(lines[i]);
+    if (!m) { keep.push(lines[i]); continue; }
+    let end = i + 1;
+    while (end < lines.length && lines[end].trim() !== "" && /^\s+/.test(lines[end])) end++;
+    const block = lines.slice(i, end);
+    const at = DONE.exec(block[0])?.[1];
+    if (!at) block[0] += ` done:${today}`;
+    // 块里任何一行（包括子事项）的 id 还被未完成事项依赖，整块都留下。
+    const ids = block.map((l) => ID.exec(l)?.[1]).filter(Boolean);
+    if (at && !ids.some((x) => needed.has(x)) && (Date.parse(today) - Date.parse(at)) / 86400000 >= days) {
+      const month = at.slice(0, 7);
+      moved[month] = (moved[month] ?? "") + block.join("\n") + "\n";
+    } else keep.push(...block);
+    i = end - 1;
+  }
+  return { text: keep.join("\n"), moved };
+}
+
+// 删除事项，连同缩进在它下面的子事项（直到空行或缩进不更深的行）。
+export function remove(text, line, nth = 0) {
+  const lines = (text ?? "").split("\n");
+  const i = locate(lines, line, nth);
+  if (i < 0) return text;
+  const depth = (l) => /^\s*/.exec(l)[0].length;
+  let end = i + 1;
+  while (end < lines.length && lines[end].trim() !== "" && depth(lines[end]) > depth(line)) end++;
+  lines.splice(i, end - i);
+  return lines.join("\n");
+}
+
+// 连同标签前面的空白一起去掉；标签总在 "- [ ]" 之后，不会碰到行首缩进。
+export const unflag = (text, line, nth, flag) =>
+  replaceLine(text, line, nth, (l) => l.replace(new RegExp(`\\s#${flag}(?=\\s|$)`, "g"), ""));
+
+// 写入或替换 agent:<终端>。
+export const setAgent = (text, line, nth, addr) =>
+  replaceLine(text, line, nth, (l) => (AGENT.test(l) ? l.replace(/agent:\S+/, `agent:${addr}`) : `${l} agent:${addr}`));
+
+export function add(text, title) {
+  const t = text ?? "";
+  return t + (t && !t.endsWith("\n") ? "\n" : "") + `- [ ] ${title}\n`;
+}

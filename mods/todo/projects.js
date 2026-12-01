@@ -1,0 +1,270 @@
+// 项目进展视图（tab，props.view = "projects"）：顶部项目卡片 + 左边紧凑表（只负责选中）+ 右边检视台（详情、依赖、操作）。
+// 函数都接收面板实例 v，复用它的 info / chips / checkbox / goButton / picker / noteField / age。
+import { div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { run, spaces, agents } from "herdr";
+import {
+  parse, slug, findSpace, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf,
+} from "./todo.js";
+
+// 状态 → [图标, 主题色名, 说明]。分段条也按这个顺序画。
+export const STATES = {
+  done: ["✓", "done", "完成"],
+  review: ["◆", "accent", "待验收"],
+  blocked: ["●", "blocked", "卡住"],
+  active: ["◐", "working", "推进中"],
+  paused: ["◐", "muted", "停着"],
+  waiting: ["⏸", "dim", "等待"],
+  todo: ["○", "dim", "未开始"],
+};
+const ORDER = ["done", "review", "blocked", "active", "paused", "waiting", "todo"];
+const FLAG_COLOR = { 待确认: "working", 介入: "blocked", 待验收: "done" };
+
+// 需要用户处理：卡住、待验收、等确认。
+const needsYou = (it, s) => s === "blocked" || s === "review" || it.flags.includes("待确认");
+// 左表里顶层事项的顺序：需要你 → 推进中 → 停着 → 等待 → 未开始。
+const sortRank = (it, s) => (needsYou(it, s) ? 0 : { active: 1, paused: 2, waiting: 3, todo: 4 }[s] ?? 5);
+
+// 整个视图要用的数据，一次算好：own 是每条事项自己的状态（计数、操作用），shown 是显示状态（父事项聚合子事项）。
+export function model(text) {
+  const all = parse(text);
+  const live = new Map(agents().map((a) => [a.address, a]));
+  const own = all.map((it) => progressState(it, live.get(it.agent)?.status ?? null, unmetDeps(all, it)));
+  return { all, live, own, shown: effectiveStates(all, own), graph: depGraph(all), spaces: spaces() };
+}
+
+export function stateIcon(t, state) {
+  const [icon, color] = STATES[state];
+  // 推进中用原生逐帧动画转起来（不走定时器，不耗电）。
+  return div().w(16).flex_shrink_0().text_color(t[color])
+    .when(state === "active", (el) => el.frames(["◐", "◓", "◑", "◒"], 250)).child(icon);
+}
+
+// 多段状态条：每种状态一段，宽度按数量占比。
+export function segBar(t, counts, w) {
+  const total = ORDER.reduce((n, s) => n + (counts[s] ?? 0), 0);
+  return h_flex().w(w).h(6).rounded_full().overflow_hidden().bg(t.raised).flex_shrink_0()
+    .children(ORDER.filter((s) => counts[s]).map((s) =>
+      div().h_full().w(Math.max(2, Math.round((w * counts[s]) / total))).bg(t[STATES[s][1]])));
+}
+
+// 会话停止活动超过两小时后标黄。
+function agentMini(v, t, addr, m) {
+  if (!addr) return null;
+  const ag = m.live.get(addr);
+  const age = v.age(addr);
+  const word = !ag ? "已结束" : ag.status === "working" ? "工作中" : ag.status === "blocked" ? "等你处理" : "停了";
+  const stale = ag && ag.status !== "working" && ag.status !== "blocked" && age.min >= 120;
+  const color = !ag ? t.dim : stale ? t.working : ag.status === "working" ? t.working : ag.status === "blocked" ? t.blocked : t.muted;
+  return div().flex_shrink_0().text_size(11.5).text_color(color).child(`● ${addr} ${word}${age.text ? ` ${age.text}` : ""}`);
+}
+
+export function renderProjects(v, t) {
+  const m = model(v.text);
+  const groups = new Map();
+  m.all.forEach((it, i) => groups.set(it.group, [...(groups.get(it.group) ?? []), i]));
+  const rankOf = new Map(m.spaces.map((sp, i) => [slug(sp.name), sp.active ? -1 : i]));
+  const rank = (k) => (k === null ? Infinity : rankOf.get(k) ?? 1e6);
+  // 只列有未完成事项的项目。
+  const keys = [...groups.keys()].filter((k) => groups.get(k).some((i) => !m.all[i].done))
+    .sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
+  const pick = keys.includes(v.projectPick) ? v.projectPick : null;
+
+  // 默认选中只做一次：第一条需要你处理的，没有就第一条推进中的。之后选中的事项不见了也不自动换，免得误操作。
+  // 新开 tab 的第一次渲染往往在 todo.md 读完之前，那时不做，等有数据了再做。
+  if (v.selected === undefined && v.text !== null) {
+    let j = m.all.findIndex((it, i) => !it.done && needsYou(it, m.own[i]));
+    if (j < 0) j = m.all.findIndex((_it, i) => m.own[i] === "active");
+    v.selected = j >= 0 ? keyOf(m.all[j]) : null;
+  }
+  const sel = v.selected ? m.all.findIndex((it) => keyOf(it) === v.selected) : -1;
+  // 悬停：那一行的全部上游和下游，其余的淡化。
+  const hov = v.hovered ? m.all.findIndex((it) => keyOf(it) === v.hovered) : -1;
+  // 只有存在上下游时才高亮和淡化；没有依赖的事项悬停时什么都不变。
+  const linked = hov < 0 ? [] : [...reach(m.graph.up, hov), ...reach(m.graph.down, hov)];
+  const related = linked.length ? new Set([hov, ...linked]) : null;
+
+  return v_flex().id("projects").size_full().bg(t.background).text_color(t.foreground).text_size(13)
+    .child(h_flex().px(16).pt(14).pb(12).gap(10).items_start().flex_wrap()
+      .child(div().pt(6).mr(6).text_size(15).font_semibold().child("项目进展"))
+      .children(keys.map((k) => card(v, t, k, groups.get(k), m, k === pick))))
+    .child(h_flex().flex_1().min_h(0).border_t(1).border_color(t.border)
+      .child(v_flex().id("pp-left").flex_1().min_w(0).h_full().overflow_y_scrollbar().px(10).py(10).gap(14)
+        // 鼠标离开整个左表就清掉悬停高亮（单行的“离开”事件在切 tab 时可能收不到，高亮会卡住）。
+        .on_hover((hovered, cx) => { if (!hovered && v.hovered) { v.hovered = null; cx.notify(); } })
+        .children(keys.filter((k) => !pick || k === pick).map((k) => projectList(v, t, k, groups.get(k), m, sel, related))))
+      .child(v_flex().id("pp-right").w(560).flex_shrink_0().h_full().overflow_y_scrollbar()
+        .border_l(1).border_color(t.border).bg(t.surface).p(16).gap(14)
+        .children(inspector(v, t, sel, m))));
+}
+
+function counted(idx, m) {
+  const counts = {};
+  idx.forEach((i) => { counts[m.own[i]] = (counts[m.own[i]] ?? 0) + 1; });
+  return counts;
+}
+
+const legendOf = (counts) => ORDER.filter((s) => s !== "done" && counts[s]).map((s) => `${counts[s]} ${STATES[s][2]}`).join(" · ");
+
+// 顶部项目卡片：名字、完成数、多段状态条、各状态数量。点一下只看这个项目，再点恢复全部。
+function card(v, t, k, idx, m, on) {
+  const counts = counted(idx, m);
+  return v_flex().id(`card-${k ?? "-"}`).w(280).px(12).py(8).gap(6).rounded(8).border_1()
+    .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.surface).cursor_pointer()
+    .hover((s) => s.bg(t.hover)).tooltip(on ? "显示全部项目" : "只看这个项目")
+    .on_click((_e, cx) => { v.projectPick = on ? null : k; cx.notify(); })
+    .child(h_flex().gap(8).items_center()
+      .child(div().flex_1().min_w(0).truncate().font_semibold().child(k ?? "未关联 space"))
+      .child(div().text_size(11.5).text_color(t.dim).child(`${counts.done ?? 0}/${idx.length} 完成`)))
+    .child(segBar(t, counts, 256))
+    .child(div().text_size(11.5).text_color(t.muted).truncate().child(legendOf(counts) || "全部完成"));
+}
+
+// 左表里一个项目：项目名，顶层事项按“需要你 → 推进中 → 停着 → 等待 → 未开始”排，未完成的子事项跟在父事项下面。
+function projectList(v, t, k, idx, m, sel, related) {
+  const sp = k && findSpace(m.spaces, k);
+  const tops = idx.filter((i) => m.all[i].indent === 0 && !m.all[i].done)
+    .sort((a, b) => sortRank(m.all[a], m.shown[a]) - sortRank(m.all[b], m.shown[b]) || a - b);
+  const doneTops = idx.filter((i) => m.all[i].indent === 0 && m.all[i].done).length;
+  const rows = tops.flatMap((i) => {
+    const kids = [];
+    for (let c = i + 1; c < m.all.length && m.all[c].indent > m.all[i].indent; c++) if (!m.all[c].done) kids.push(c);
+    return [i, ...kids];
+  });
+  return v_flex().gap(1)
+    .child(h_flex().px(8).pb(4).gap(8).items_center()
+      .child(div().id(`pl-${k ?? "-"}`).font_semibold().text_color(sp?.active ? t.accent : t.foreground)
+        .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.text_color(t.accent)).tooltip("切到这个 space")
+          .on_click(() => run("space.select", { id: sp.id })))
+        .child(k ?? "未关联 space"))
+      .child(div().text_size(11.5).text_color(t.dim).child(legendOf(counted(idx, m)))))
+    .children(rows.map((i) => row(v, t, i, m, sel, related)))
+    .when(doneTops > 0, (el) => el.child(div().px(8).pt(2).text_size(11.5).text_color(t.dim).child(`已完成 ${doneTops} 件`)));
+}
+
+// 紧凑行：状态、标题、状态标签、子事项色块、上游满足度 ⬅、下游被卡数 ➡、agent。点击选中，悬停高亮上下游。
+function row(v, t, i, m, sel, related) {
+  const it = m.all[i];
+  const key = keyOf(it);
+  const on = i === sel;
+  const met = it.deps.length - unmetDeps(m.all, it).length;
+  const downOpen = [...reach(m.graph.down, i)].filter((k) => !m.all[k].done).length;
+  const kids = [];
+  if (it.indent === 0) for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
+  const sub = subProgress(m.all, i);
+  return h_flex().id(`row-${i}`).h(30).pl(6 + it.indent * 9).pr(8).gap(8).items_center().rounded(6).cursor_pointer()
+    .border_l_2().border_color(on || related?.has(i) ? t.accent : on ? t.selected : t.background)
+    .bg(on ? t.selected : t.background).hover((s) => s.bg(on ? t.selected : t.hover))
+    .when(Boolean(related) && !related.has(i), (el) => el.opacity(0.35))
+    .on_click((_e, cx) => { v.selected = key; cx.notify(); })
+    .on_hover((hovered, cx) => {
+      const next = hovered ? key : v.hovered === key ? null : v.hovered;
+      if (next !== v.hovered) { v.hovered = next; cx.notify(); }
+    })
+    .child(stateIcon(t, m.shown[i]))
+    .child(div().flex_1().min_w(0).truncate().text_color(it.indent ? t.muted : t.foreground).child(it.title))
+    .children(it.flags.map((f) => div().flex_shrink_0().text_size(11).text_color(t[FLAG_COLOR[f]]).child(`#${f}`)))
+    .when(kids.length > 0, (el) => el
+      .child(h_flex().gap(2).flex_shrink_0().children(kids.map((c) =>
+        div().w(7).h(10).rounded(2).bg(t[STATES[m.own[c]][1]]))))
+      .child(div().flex_shrink_0().text_size(11).text_color(t.dim).child(`${sub.done}/${sub.total}`)))
+    .when(it.deps.length > 0, (el) => el.child(div().flex_shrink_0().text_size(11.5)
+      .text_color(met === it.deps.length ? t.done : t.dim).child(`⬅ ${met}/${it.deps.length}`)))
+    .when(downOpen > 0, (el) => el.child(div().flex_shrink_0().text_size(11.5).text_color(t.working).child(`➡ ${downOpen}`)))
+    .when(it.comments.some((c) => !c.done), (el) => el.child(div().flex_shrink_0().text_size(11.5).text_color(t.working)
+      .child(`💬${it.comments.filter((c) => !c.done).length}`)))
+    .when(Boolean(it.agent), (el) => el.child(agentMini(v, t, it.agent, m)));
+}
+
+// 检视台里可点击的一行：点了就选中它。
+function link(v, t, k, m, prefix, indent = 0) {
+  const it = m.all[k];
+  return h_flex().id(`${prefix}-${k}`).pl(indent * 16).py(3).gap(6).items_center().rounded(4).cursor_pointer()
+    .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { v.selected = keyOf(it); cx.notify(); })
+    .child(stateIcon(t, m.shown[k]))
+    .child(div().flex_1().min_w(0).truncate().text_color(it.done ? t.dim : t.foreground).when(it.done, (el) => el.line_through()).child(it.title))
+    .when(Boolean(it.agent), (el) => el.child(agentMini(v, t, it.agent, m)));
+}
+
+// prompt 里去掉对话行（评论、回复、决定、验收意见），剩下的才是给 agent 的指令。
+const instructions = (it) => it.prompt.split("\n").filter((l) => !/^(用户评论|回复|决定|验收意见)（/.test(l)).join("\n");
+
+function section(t, title, body) {
+  return v_flex().gap(6).child(div().text_size(11.5).font_semibold().text_color(t.dim).child(title)).children(body);
+}
+
+// 右边检视台：选中事项的全部信息和操作。
+function inspector(v, t, i, m) {
+  if (i < 0) return [div().text_color(t.dim).child(v.selected
+    ? "选中的事项已经不在了（可能被改名、删掉或归档了）。在左边重新选一条。"
+    : "在左边点一条事项，这里显示它的详情、依赖和操作。")];
+  const it = m.all[i];
+  const ctx = { spaces: m.spaces, agents: m.live };
+  const f = { ...v.info(t, it, ctx), expanded: false }; // 详情和 prompt 下面单独整段显示，标签行里的 prompt 开关不用
+  const unmet = unmetDeps(m.all, it);
+  const chips = v.chips(t, { ...it, prompt: "" }, i, ctx, f, Boolean(it.space));
+  const kids = [];
+  for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
+  const down = m.graph.down[i];
+  const s = m.shown[i];
+  return [
+    h_flex().gap(10).items_start()
+      .child(v.checkbox(t, it, i, f))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().text_size(11.5).text_color(t.dim).child([it.group ?? "未关联 space", it.parent].filter(Boolean).join(" / ")))
+        .child(div().text_size(15).font_semibold().when(it.done, (el) => el.line_through()).child(it.title)))
+      .child(div().id(`in-cm-${i}`).flex_shrink_0().px(2).cursor_pointer()
+        .text_color(v.isCommenting(it) ? t.accent : t.muted).hover((s) => s.text_color(t.accent))
+        .tooltip("评论：发给负责的 agent 处理").on_click((_e, cx) => v.toggleComment(cx, it)).child("💬 评论"))
+      .when(f.canDispatch && unmet.length === 0, (el) => el.child(v.goButton(t, i, f))),
+    h_flex().gap(6).items_center()
+      .child(stateIcon(t, s))
+      .child(div().text_color(t.muted).child(`${STATES[s][2]}${s !== m.own[i] ? "（按子事项）" : ""}`))
+      .when(Boolean(f.due), (el) => el.child(div().text_size(12).text_color(f.dueColor).child(f.due.text))),
+    chips,
+    f.picking && v.picker(t, it, i, ctx),
+    v.isRejecting(it) && v.noteField(t),
+    v.isCommenting(it) && v.commentField(t),
+    it.detail && section(t, "现状", [div().text_color(t.foreground).child(it.detail)]),
+    it.thread.length > 0 && section(t, "对话", it.thread.map((x, k) => {
+      const user = x.kind === "用户评论";
+      const pending = user && x.meta.includes("待处理");
+      return v_flex().id(`th-${i}-${k}`).gap(2).pl(8).border_l_2().border_color(user ? t.accent : t.border)
+        .child(h_flex().gap(6).items_center()
+          .child(div().text_size(11.5).font_semibold().text_color(user ? t.accent : t.muted).child(x.kind))
+          .child(div().text_size(11.5).text_color(pending ? t.working : t.dim).child(x.meta)))
+        .child(div().text_color(t.foreground).child(x.text));
+    })),
+    instructions(it) && section(t, "给 agent 的 prompt", [div().pl(8).border_l_2().border_color(t.border).text_color(t.muted).child(instructions(it))]),
+    it.deps.length > 0 && section(t, `前置依赖（${it.deps.length - unmet.length}/${it.deps.length} 已完成）`, it.deps.map((id) => {
+      const k = m.all.findIndex((x) => x.id === id);
+      return k >= 0 ? link(v, t, k, m, "up") : div().text_color(t.blocked).child(`? 找不到 id:${id}`);
+    })),
+    down.length > 0 && section(t, `被它卡住的（直接 ${down.length} 项）`, down.flatMap((d) => [
+      link(v, t, d, m, "dn"),
+      ...m.graph.down[d].filter((x) => x !== i).map((x) => link(v, t, x, m, `dn2-${d}`, 1)),
+    ])),
+    kids.length > 0 && section(t, `子事项（${kids.filter((c) => m.all[c].done).length}/${kids.length} 完成）`,
+      kids.map((c) => link(v, t, c, m, "kid", (m.all[c].indent - it.indent - 2) / 2))),
+  ].filter(Boolean);
+}
+
+// 给 checking() 用：`herdr-app check` 不带 view 加载，项目进展视图不会被渲染。
+// 用这份覆盖真实结构的样例（父子、子事项带 id、顶层依赖子事项、多重依赖、三种状态标签、agent、找不到的 id）在 check 时构建一遍。
+export const SAMPLE = [
+  "# 示例事项", "",
+  "- [ ] 整理示例图册 space:demo-library #图册",
+  "  本周准备第一版图册。",
+  "  > 按章节整理示例图片。",
+  "  - [x] 收集图片 id:collect done:2030-04-02 agent:demo-a",
+  "  - [ ] 编排目录 id:index agent:demo-b #待验收",
+  "    > 用户评论（2030-04-03，已处理）：请按章节排序",
+  "    > 回复（2030-04-03，leader）：目录已更新",
+  "    > 用户评论（2030-04-04，待处理）：请补上页码",
+  "  - [ ] 校对图注 id:proof dep:collect,index #待确认",
+  "  - [ ] 导出图册 dep:proof",
+  "- [ ] 选择封面 space:demo-library dep:collect #介入 @2030-04-10",
+  "- [ ] 等待附录 space:demo-library dep:appendix",
+  "- [x] 创建草稿 space:demo-library done:2030-04-01",
+  "",
+].join("\n");
