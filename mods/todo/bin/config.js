@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ui } from "../i18n.js";
+import manifest from "../mod.json";
 
 const language = (value) => (value ?? process.env.LANG ?? "").startsWith("zh") ? "zh" : "en";
 
@@ -22,7 +23,19 @@ function readJson(path, lang = language()) {
 const dataHome = resolve(expandHome(process.env.HERDR_TODO_HOME || "~/.config/herdr-todo"));
 export const cacheFile = join(dataHome, "agents.json");
 export const localMachine = hostname();
-const configFile = join(dataHome, "config.json");
+export const configFile = join(dataHome, "config.json");
+export const skillDir = join(dataHome, "skill");
+
+export function skillStatus() {
+  let renderedVersion = null;
+  try {
+    const skill = readFileSync(join(skillDir, "SKILL.md"), "utf8");
+    renderedVersion = /^  version: "([^"\n]+)"$/m.exec(skill)?.[1] ?? null;
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+  return { modVersion: manifest.version, renderedVersion, matches: renderedVersion === manifest.version };
+}
 
 export function readConfig() {
   const saved = readJson(configFile);
@@ -53,5 +66,5 @@ export function readAgentCache(lang = language()) {
 if (import.meta.main) {
   const config = readConfig();
   mkdirSync(dataHome, { recursive: true });
-  console.log(JSON.stringify({ config, localMachine, cacheFile, todoDir: dirname(config.todoFile) }));
+  console.log(JSON.stringify({ config, localMachine, cacheFile, todoDir: dirname(config.todoFile), skill: skillStatus() }));
 }

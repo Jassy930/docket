@@ -1,0 +1,32 @@
+---
+name: herdr-todo
+description: Use when the user wants to remember a task, add a to-do, see what is due, or update their Herdr task list.
+metadata:
+  version: "{{VERSION}}"
+---
+
+# Herdr task list
+
+Read `{{TODO_FILE}}` before editing. For “remind me to …”, append an unchecked item. For “what's left?”, list open items with their dates and blockers. Change the requested lines only. The panel watches this file and other sessions may be editing it.
+
+```markdown
+- [ ] Prepare the index space:library id:index
+  The draft is ready for proofreading.
+  > Check the headings against the table of contents and report missing entries.
+  - [ ] Check page numbers
+- [ ] Export the booklet space:library dep:index
+```
+
+Keep the title short. Put detail for the user and quoted instructions for the worker immediately below it. Indent children two spaces. Use `space:` for a related project (replace spaces in the name with hyphens), `@YYYY-MM-DD` for a real due date, and unique `id:` / comma-separated `dep:` for prerequisites. Mark completed personal items `[x]` with `done:YYYY-MM-DD`. The panel archives eligible completed top-level blocks after three days in the adjacent `archive/YYYY-MM.md`.
+
+Use `{{TAG_research}}` for a research item or `{{TAG_hub}}` to ask the hub to coordinate it. The owner and panel maintain `agent:`, `{{TAG_approval}}` (awaiting permission to dispatch), `{{TAG_intervention}}` (needs a decision) and `{{TAG_acceptance}}` (awaiting user review). Preserve assignments and pending review when editing.
+
+## Roles
+
+A project leader coordinates work. A liaison explains decisions. The hub handles tasks across projects. Give the appointed session the full path to its rendered guide under `{{SKILL_DIR}}/roles/` (`leader.md`, `liaison.md` or `hub.md`). Workers receive the task, reporting instructions when an owner is available, and marker rules from dispatch.
+
+After user acceptance, the owner rereads the checked item, wraps up its work and checks dependent tasks as described in `{{SKILL_DIR}}/roles/leader.md`. For hc, first run `hc --skill`.
+
+## Choosing an agent
+
+Follow `config.policy.guide`. If empty, use `defaultAgent`.

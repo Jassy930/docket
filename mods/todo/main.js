@@ -59,8 +59,9 @@ export default class Todo extends View {
       try {
         const r = await exec("bun", [`${this.dir}/bin/config.js`], { cwd: this.dir });
         if (r.code !== 0) throw new Error(r.stderr.trim() || r.stdout.trim());
-        const { config, localMachine, cacheFile, todoDir } = JSON.parse(r.stdout);
+        const { config, localMachine, cacheFile, todoDir, skill } = JSON.parse(r.stdout);
         this.config = config;
+        this.skillMatches = skill.matches;
         this.setLanguage(config.lang);
         this.initInputs(cx);
         this.path = config.todoFile;
@@ -296,6 +297,8 @@ export default class Todo extends View {
         this.setLanguage(lang);
         Object.assign(this, this.checkInputs[lang]);
         this.text = SAMPLE(lang);
+        this.config = { configured: lang === "en", policy: {} };
+        this.skillMatches = false;
         const it = parse(this.text).find((item) => item.flags.includes(tags.acceptance));
         this.selected = this.rejecting = this.commenting = keyOf(it);
         this.picking = `${it.line}|${it.nth}`;
@@ -403,6 +406,11 @@ export default class Todo extends View {
     const keep = FILTERS.find(([k]) => k === this.filter)?.[1] ?? (() => true);
     const items = all.filter((it) => keep(it, this.today));
     const ctx = { spaces: spaces(), agents: new Map(agents().map((a) => [a.address, a])) };
+    const configured = this.config.configured;
+    const shellDir = "'" + this.dir.replaceAll("'", "'\\''") + "'";
+    const setupText = configured
+      ? `cd ${shellDir} && bun bin/setup.js render-skill && touch main.js`
+      : this.ui.setupPrompt(this.dir);
     return v_flex().id(MOD_NAME).size_full().bg(t.chrome)
       .on_key_down((e, cx) => { // Esc 把键盘还给 Herdr
         if (e.key === "escape" && this.typing) { this.input.blur(); cx.stop_propagation(); }
@@ -418,8 +426,11 @@ export default class Todo extends View {
             const tab = currentSpace()?.tabs.find((x) => names.includes(x.name));
             run(tab ? "tab.select" : "tab.new", tab ? { id: tab.id } : { mod: MOD_NAME, props: { view: "projects" }, name: this.ui.projects });
           }).child(this.ui.progress)))
-      .when(this.config?.configured === false, (el) => el.child(
-        div().px(10).pb(6).text_color(t.dim).child(this.ui.unconfigured)))
+      .when(!configured || !this.skillMatches, (el) => el.child(
+        v_flex().px(10).pb(6).gap(2)
+          .child(div().text_color(t.muted).child(configured ? this.ui.renderNeeded : this.ui.unconfigured))
+          .child(div().id("setup-instruction").text_size(12).text_color(t.accent).cursor_pointer()
+            .tooltip(this.ui.clickToCopy).on_click((_e, cx) => cx.write_to_clipboard(setupText)).child(setupText))))
       .child(div().px(10).pb(8).child(this.field(t)))
       .child(h_flex().px(10).pb(6).gap(4).children(FILTERS.map(([k, f]) => {
         const label = this.ui[k];

@@ -6,7 +6,7 @@
 import { tags, protocol, promptLine, wake, ui } from "../i18n.js";
 import { parse, unflag, addPromptLine, ymd, slug } from "../todo.js";
 import { findRole, projectFolder, findOwner } from "./lead.js";
-import { readAgentCache, readConfig, localMachine } from "./config.js";
+import { readAgentCache, readConfig, localMachine, skillDir } from "./config.js";
 import { launchArgs } from "../agents.js";
 
 const config = readConfig();
@@ -46,7 +46,7 @@ if (cmd === "start-liaison") {
   if (!sp) die(words.unknownSpace(line));
   const had = findRole(sp, "liaison");
   if (had) die(`${sp.name} 已经有联络员 ${had}`, 2);
-  const task = words.liaisonTask(sp.name, import.meta.path, slug(sp.name), tag);
+  const task = words.liaisonTask(sp.name, import.meta.path, slug(sp.name), tag, `${skillDir}/roles/liaison.md`);
   let launch;
   try {
     const cache = readAgentCache(config.lang);

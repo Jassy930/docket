@@ -1,0 +1,40 @@
+# Herdr Tasks
+
+A right sidebar keeps your Markdown to-dos beside your terminal. Record a task, give it to an agent in its project space, read the result and accept it. A full-width progress tab shows which projects need a decision and what becomes available after a task is finished.
+
+![Herdr Tasks](preview.png)
+
+## What you see
+
+The 320 px sidebar starts with a title, open count and Progress button. Below it sit a 32 px entry field, Today / Open / All / Done filters, a grouping switch and a scrolling list. A setup or skill-version notice appears above the entry field when needed. Each row has a 14 px round checkbox, title, expandable detail, status chips, due date and actions. Checked titles are dimmed and struck through. Use the window's theme for chrome, foreground, accent and status colors, 13 px body type and 11–12 px chips.
+
+The quick-add dialog is 440 px wide. The progress tab has 280 px project cards with segmented bars across the top, a flexible list of 30 px rows on the left and a 560 px inspector on the right. The inspector shows the selected task's details, conversation, instructions, prerequisites, dependents and subtasks.
+
+## How it behaves
+
+Enter saves a task and links the current space. A successful quick-add closes the dialog. Escape in the sidebar entry gives back keyboard focus. Click a group to switch space, a live agent chip to focus its terminal, a detail or prompt to expand it, and × to remove a task and its indented subtree. Click a setup instruction to copy it.
+
+Working and blocked sessions show their theme status colors. Done and idle sessions have distinct sidebar labels. A nonworking, unblocked session on an open task turns warning-colored after two hours. Missing sessions are dimmed. On the board the active symbol spins, blocked items have a dot, review a diamond and waiting a pause symbol. A checked task shows a tick. Worker completion leaves the task open for the user's review.
+
+The dispatch menu offers installed agents for the target machine, continuation in the original session, or linking an existing session without a message. Confirmation releases a held item. Accept marks it complete and wakes the owner. Returning it records feedback and tries the original worker. Comments and replies appear in the conversation. The sidebar badges due or flagged tasks and notifies on new replies. Click a project card to filter, a row to inspect, or a dependency to navigate. Hover a linked row to highlight its dependency chain and dim unrelated rows.
+
+## Built from
+
+One mod, `mods/todo/`, docks on the right. Its manifest contributes the quick-add palette command (`mod.open`) and progress tab (`tab.new` with `props.view="projects"`). The default view is a vertical panel, the overlay is a dialog, and the board is a card strip over a two-column split. It ships no layout, key bindings, external art or dependent mods. Use native GPUI flex blocks, themed text, input states and glyphs.
+
+`main.js` uses Herdr's `spaces`, `agents`, `focused`, `knownAgents`, `appHome`, file reads/writes, folder watching, badges and notifications. It runs `agent.focus`, `space.select`, `tab.select` and `tab.new`. `projects.js` draws the board. `todo.js` parses and edits Markdown. `i18n.js` supplies both protocol vocabularies and UI strings. `agents.js` keeps per-machine launch data. Through `exec` and `hc`, Bun helpers find owners, launch or continue work, handle comments and decisions, archive completed blocks and preview cleanup. They call the local `hc` and `herdr-app` CLIs. The mod makes no direct network requests.
+
+The setup helper renders templates for the user's language, task path and mod version and links the result into selected skill directories. Dispatch supplies the worker's prompt. Role sessions get paths to their rendered guides. Config, generated files and tasks live outside the mod. The task file may live in a separate repository.
+
+## Watch out
+
+`herdr-app check` exercises the initial views with sample data. In a live sidebar, populate the agent cache on load and refresh the target machine when opening the dispatch menu. The installer must preserve existing mod names and skill links. On a name clash, change the copied folder, `MOD_NAME` and both palette targets together. Keep cli helpers in the installed mod directory.
+
+Use the exact Markdown line, indentation and occurrence index to distinguish duplicate tasks. Respect unresolved dependencies and confirmation tags. Re-read before writing. A pending decision or a worker in a dialog can require user action. Only the sidebar manages reminders, archival and cleanup previews. After three days a completed top-level block can move to the monthly archive unless an open item still depends on an ID inside it. Automatic cleanup is dry-run.
+
+## Done when
+
+- On a fresh install the sidebar offers a copyable setup instruction. After setup, its task file and installed-agent menu match the user's choices. Re-rendering produces the same skill and role files.
+- A task added with Enter appears in Markdown and survives a reload. A task edited in the file updates the panel. Filtering or grouping preserves the task. Quick-add closes after saving.
+- A card filters its project, a linked row highlights its upstream and downstream tasks, and selecting a related item updates the inspector.
+- Both language configurations pass the mod check. A consented live dispatch reaches the chosen worker, its report reaches the owner, and accepting the result checks and dates the task.

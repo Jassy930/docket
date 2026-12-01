@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "../todo.js";
 import { installedAgents, refreshAgentCache } from "../agents.js";
+import { protocol } from "../i18n.js";
+import manifest from "../mod.json";
 
 const bin = join(import.meta.dir, "../bin");
 const task = "- [ ] 校对目录 space:demo";
@@ -166,7 +168,50 @@ test("联络员默认关闭，启用后按自己的 agent 配置和缓存启动"
   save("config.json", { policy: { liaisonAgent: "reader" } });
   await cache(hostname(), [entry("reader")]);
   expect(cli("decide", "start-liaison", "demo").code).toBe(0);
-  expect(JSON.parse(read(join(root, "launch.json"))).argv).toEqual(entry("reader").run);
+  const launch = JSON.parse(read(join(root, "launch.json")));
+  expect(launch.argv).toEqual(entry("reader").run);
+  expect(launch.task).toContain(join(data, "skill/roles/liaison.md"));
+});
+
+test("setup renders both vocabularies and reports missing, outdated and matching skill versions", () => {
+  const status = () => JSON.parse(cli("setup", "status").out);
+  const files = ["SKILL.md", "roles/leader.md", "roles/liaison.md", "roles/hub.md"];
+  expect(status()).toMatchObject({ config: { configured: false }, agentCache: null, skill: { matches: false } });
+  for (const lang of ["zh", "en"]) {
+    save("config.json", { lang, todoFile: "custom tasks.md", hubSpace: "library" });
+    expect(cli("setup", "render-skill").code).toBe(0);
+    const rendered = () => files.map(name => read(join(data, "skill", name)));
+    const first = rendered();
+    const all = first.join("\n");
+    expect(all).not.toContain("{{");
+    for (const tag of Object.values(protocol[lang].tags)) expect(all).toContain("#" + tag);
+    for (const event of Object.values(protocol[lang].events)) expect(all).toContain(event);
+    expect(all).toContain(join(data, "custom tasks.md"));
+    expect(first[1]).toContain(join(bin, "dispatch.js"));
+    expect(first[3]).toContain("library");
+    expect(status().skill).toEqual({ modVersion: manifest.version, renderedVersion: manifest.version, matches: true });
+    expect(cli("setup", "render-skill").code).toBe(0);
+    expect(rendered()).toEqual(first);
+  }
+  const path = join(data, "skill/SKILL.md");
+  writeFileSync(path, read(path).replace(`version: "${manifest.version}"`, 'version: "older"'));
+  expect(status().skill).toMatchObject({ renderedVersion: "older", matches: false });
+  expect(JSON.parse(cli("config").out).skill).toEqual(status().skill);
+});
+
+test("link-skill is repeatable and preserves an occupied destination", () => {
+  const directory = join(root, "agent skills");
+  expect(cli("setup", "link-skill", directory).code).toBe(1);
+  expect(cli("setup", "render-skill").code).toBe(0);
+  for (let i = 0; i < 2; i++) expect(cli("setup", "link-skill", directory).code).toBe(0);
+  const link = join(directory, "herdr-todo");
+  expect(readlinkSync(link)).toBe(join(data, "skill"));
+  rmSync(link);
+  writeFileSync(link, "keep");
+  const result = cli("setup", "link-skill", directory);
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("Conflict");
+  expect(read(link)).toBe("keep");
 });
 
 test("归档位于自定义事项文件旁，cleanup dry-run 从相同位置读取", () => {
