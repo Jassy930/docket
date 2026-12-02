@@ -5,7 +5,7 @@
 //   bun bin/decide.js start-liaison <space>                  在这个 space 里启动配置的联络员并打上 todo.role=liaison
 import { tags, protocol, promptLine, wakeMessages, ui } from "../i18n.js";
 import { parse, unflag, addPromptLine, ymd, slug } from "../todo.js";
-import { findRole, projectFolder, findOwner } from "./lead.js";
+import { getAgent, sendToAgent, findRole, projectFolder, findOwner } from "./lead.js";
 import { readAgentCache, readConfig, localMachine, leaderGuide, liaisonGuide } from "./config.js";
 import { launchArgs } from "../agents.js";
 
@@ -20,11 +20,9 @@ function sh(cmd, ...args) {
   if (r.exitCode !== 0) die(`${cmd} ${args[0]} 失败：${r.stderr.toString() || r.stdout.toString()}`);
   return r.stdout.toString();
 }
-// 发消息前确认对方没停在对话框上（发过去会被当成对话框的回答）。
 function send(to, msg) {
-  const st = JSON.parse(sh("hc", "get", to, "--json")).status;
-  if ((st?.state ?? st) === "blocked") die(`${to} 正停在对话框上，消息没发。请先去处理它，再重试`, 4);
-  sh("hc", "send", to, msg);
+  try { sendToAgent(to, msg, words); }
+  catch (err) { die(err.message, err.exitCode); }
 }
 
 const argv = process.argv.slice(2);
@@ -45,7 +43,9 @@ if (cmd === "start-liaison") {
   const sp = spaces.find((s) => slug(s.name) === slug(line ?? ""));
   if (!sp) die(words.unknownSpace(line));
   const had = findRole(sp, "liaison");
-  if (had) die(`${sp.name} 已经有联络员 ${had}`, 2);
+  const incumbent = had && getAgent(had);
+  if (incumbent?.status === "blocked") die(words.sessionBlocked(had), 4);
+  if (incumbent) die(`${sp.name} 已经有联络员 ${had}`, 2);
   const task = words.liaisonTask(sp.name, import.meta.path, slug(sp.name), tag, liaisonGuide);
   let launch;
   try {
@@ -73,7 +73,7 @@ if (cmd === "list") {
     console.log(`  项目：${it.space ?? it.group ?? "未关联"}${it.parent ? ` / ${it.parent}` : ""}　leader：${leaderOf(it) ?? "（无）"}${it.agent ? `　关联会话：${it.agent}` : ""}${it.due ? `　截止：${it.due}` : ""}`);
     if (it.detail) console.log(`  现状：${it.detail.replace(/\n/g, " ")}`);
     if (it.prompt) console.log(`  上下文：\n${it.prompt.split("\n").map((l) => `    ${l}`).join("\n")}`);
-    else console.log("  上下文：（leader 没写选项和建议，先 hc send leader 问清楚再找用户）");
+    else console.log(`  上下文：（leader 没写选项和建议，先用 bun ${Bun.$.escape(import.meta.dir + "/lead.js")} --owner ${Bun.$.escape(it.space ?? it.group ?? "")} --send "<问题>" 问清楚再找用户）`);
     console.log(`  整行：${it.line}${it.nth ? `　--nth ${it.nth}` : ""}\n`);
   }
   process.exit(0);
@@ -112,4 +112,5 @@ for (let i = 0; i < 3 && !wrote; i++) {
 if (!wrote) die("todo.md 一直在被改，决定没有写回，请稍后重试");
 const leader = leaderOf(it);
 if (leader) send(leader, wakeMessages(config.lang, leaderGuide).decision(it.title, decision));
+else console.error(words.noOwner(config.hubSpace));
 console.log(JSON.stringify({ written: true, notified: leader }));

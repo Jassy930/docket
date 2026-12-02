@@ -4,7 +4,7 @@ import { tags, protocol, ui, dispatchTask } from "../i18n.js";
 import { parse, setAgent, slug, unmetDeps } from "../todo.js";
 import { launchArgs } from "../agents.js";
 import { readConfig, readAgentCache, localMachine } from "./config.js";
-import { findLead, findHub, projectFolder } from "./lead.js";
+import { sendToAgent, getAgent, findLead, findHub, projectFolder } from "./lead.js";
 
 const config = readConfig();
 const TODO = config.todoFile;
@@ -51,7 +51,6 @@ let space;
 if (to) {
   const t = live.find((x) => x.address === to);
   if (!t) die(words.sessionGone(to));
-  if ((t.status?.state ?? t.status) === "blocked") die(words.sessionBlocked(to), 4);
   space = spaces.find((s) => s.tabs.some((tab) => tab.terminals.some((x) => x.terminal === to)));
   if (!space) die(words.sessionSpace(to));
 } else {
@@ -64,20 +63,29 @@ if (to) {
 }
 
 const lead = findLead(space);
-const reportTo = lead ?? findHub(spaces, config);
+const owner = lead ?? findHub(spaces, config);
+const agentOnDuty = owner && getAgent(owner);
+const reportTo = agentOnDuty ? owner : null;
+if (!reportTo) console.error(words.noOwner(config.hubSpace));
+else if (agentOnDuty.status === "blocked") console.error(words.sessionBlocked(owner));
+// 远端执行者只有 hc，无法通过本机的 mod 路径运行汇报脚本。
+const reportCommand = reportTo && !space.machine
+  ? `bun ${Bun.$.escape(import.meta.dir + "/lead.js")} --owner ${Bun.$.escape(space.name)} --send` : null;
 
 // 不换行：task 是粘贴进去回车发送的，一段话最稳。
-const task = dispatchTask(config.lang, item, to, reportTo);
+const task = dispatchTask(config.lang, item, to, reportTo, reportCommand);
 
 let res;
 if (to) {
   // 对方刚启动、输出还没稳定时 hc 会拒收（什么都没打进去），等一等再试，最多约 30 秒。
   for (let i = 0; ; i++) {
-    const r = Bun.spawnSync(["hc", "send", to, task], { stdout: "pipe", stderr: "pipe" });
-    if (r.exitCode === 0) break;
-    const err = r.stderr.toString();
-    if (i >= 15 || !err.includes("still starting")) die(words.commandFailed("hc send", err));
-    await Bun.sleep(2000);
+    try {
+      sendToAgent(to, task, words);
+      break;
+    } catch (err) {
+      if (i >= 15 || !err.message.includes("still starting")) die(err.message, err.exitCode);
+      await Bun.sleep(2000);
+    }
   }
   res = { terminal: to, tab: null };
 } else {

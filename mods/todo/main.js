@@ -210,13 +210,13 @@ export default class Todo extends View {
   // 对方卡在对话框上时不发，免得消息被当成对话框的回答。
   notifyOwner(cx, it, msg) {
     cx.spawn(async () => {
-      const space = it.space ?? it.group;
-      const r = await exec("bun", [`${this.dir}/bin/lead.js`, "--owner", ...(space ? [space] : [])],
-        { cwd: this.dir, timeout: 15_000 }).catch(() => null);
-      const to = r?.code === 0 && r.stdout.trim();
-      const status = agents().find((a) => a.address === to)?.status;
-      if (to && status !== "blocked") hc(["send", to, msg]);
-      else notify({ title: this.ui.notifyError, body: to ? this.ui.ownerBlocked(to) : this.ui.noOwner(this.config.hubSpace), level: "warning" });
+      try {
+        const r = await exec("bun", [`${this.dir}/bin/lead.js`, "--owner", it.space ?? it.group ?? "", "--send", msg],
+          { cwd: this.dir, timeout: 15_000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+      } catch (err) {
+        notify({ title: this.ui.notifyError, body: err.message, level: "warning" });
+      }
     });
   }
 

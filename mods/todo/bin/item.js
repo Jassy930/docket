@@ -4,7 +4,7 @@
 import { parse, toggle, unflag, addPromptLine, addComment, findSpace, slug, ymd } from "../todo.js";
 import { tags, protocol, promptLine, wakeMessages, ui } from "../i18n.js";
 import { readConfig, leaderGuide } from "./config.js";
-import { findOwner } from "./lead.js";
+import { findOwner, getAgent, sendToAgent } from "./lead.js";
 
 const usage = '用法：bun bin/item.js accept|reject|confirm|comment ("<整行>" [--nth N] 或 --title "<关键字>" [--space S]) [意见或评论]';
 
@@ -90,8 +90,6 @@ function run(...argv) {
   return r.stdout.toString();
 }
 
-const blocked = (t) => (t.status?.state ?? t.status) === "blocked";
-
 function notify(cmd, it, note, date, config) {
   const messages = wakeMessages(config.lang, leaderGuide);
   let msg;
@@ -106,8 +104,8 @@ function notify(cmd, it, note, date, config) {
       msg = messages.comment(it.title, note, date, import.meta.dir, it.nth);
       break;
     case "reject": {
-      const ag = it.agent && JSON.parse(run("hc", "ls", "--json")).terminals.find((t) => t.address === it.agent && t.state === "live");
-      if (ag && !blocked(ag)) {
+      const ag = it.agent && getAgent(it.agent);
+      if (ag && ag.status !== "blocked") {
         run("bun", `${import.meta.dir}/dispatch.js`, it.line, "--nth", String(it.nth), "--to", it.agent);
         return `已发回原会话 ${it.agent}`;
       }
@@ -120,10 +118,8 @@ function notify(cmd, it, note, date, config) {
   const spaces = JSON.parse(run("herdr-app", "ls")).spaces;
   const sp = findSpace(spaces, it.space ?? it.group);
   const to = findOwner(sp, spaces, config);
-  if (!to) throw new Error(`找不到项目负责会话或 ${config.hubSpace} 中带 todo.role=hub 的会话，未发通知`);
-  const owner = JSON.parse(run("hc", "get", to, "--json"));
-  if (blocked(owner)) throw new Error(`负责会话 ${to} 正停在对话框上（blocked），未发通知`);
-  run("hc", "send", to, msg);
+  if (!to) throw new Error(ui[config.lang].noOwner(config.hubSpace));
+  sendToAgent(to, msg, ui[config.lang]);
   return `已通知负责会话 ${to}`;
 }
 

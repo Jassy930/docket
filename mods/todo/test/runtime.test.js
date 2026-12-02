@@ -46,6 +46,7 @@ else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
   result = {};
 } else if (host === "hc" && cmd === "label") result = {};
 else throw Error("未知测试命令 " + host + " " + cmd);
+if (!result) process.exit(3);
 console.log(JSON.stringify(result));
 `;
   for (const name of ["hc", "herdr-app"]) writeFileSync(join(root, name), stub, { mode: 0o755 });
@@ -56,7 +57,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function sessions({ machine = null, workers = [] } = {}) {
   const terminals = [
     { address: "sample-decoy", agent: "claude-code", state: "live", labels: {} },
-    { address: "sample-hub", agent: "other", state: "live", labels: { "todo.role": "hub" } },
+    { address: "sample-hub", agent: "other", state: "live", foreground: { name: "other" }, status: { app: "other", state: "idle" }, labels: { "todo.role": "hub" } },
     ...workers,
   ];
   const spaces = [
@@ -132,6 +133,7 @@ test("dispatch 使用目标机器缓存和两种任务参数形式，按配置�
   expect(JSON.parse(r.out)).toMatchObject({ wrote: true, reportTo: "sample-hub", agent: "writer" });
   const launched = JSON.parse(read(join(root, "launch.json")));
   expect(launched.argv).toEqual(worker.run);
+  expect(launched.task).toContain("hc get sample-hub --json");
   expect(launched.task).toContain("hc send sample-hub");
   expect(read(join(data, "todo.md"))).toContain("agent:sample-worker");
 
@@ -174,6 +176,79 @@ test("联络员默认关闭，启用后按自己的 agent 配置和缓存启动"
   const launch = JSON.parse(read(join(root, "launch.json")));
   expect(launch.argv).toEqual(entry("reader").run);
   expect(launch.task).toContain(join(data, "skill/roles/liaison.md"));
+});
+
+test("旧联络员标签跳过 shell，允许接替，blocked 时保留在任并提示人工处理", async () => {
+  sessions();
+  save("config.json", { hubSpace: "inbox", policy: { liaisonAgent: "reader" } });
+  await cache(hostname(), [entry("reader")]);
+  const stateFile = join(root, "state.json");
+  const state = JSON.parse(read(stateFile));
+  const shell = { address: "old", state: "live", foreground: { name: "zsh", argv: ["/bin/zsh"] },
+    status: null, labels: { "todo.role": "liaison" } };
+  state.terminals.push(shell);
+  const inProject = [{ terminal: shell.address }];
+  state.spaces[0].tabs.push({ terminals: inProject });
+  writeFileSync(stateFile, JSON.stringify(state));
+  const pending = task + " #介入";
+  writeFileSync(join(data, "todo.md"), pending);
+  expect(cli("decide", "ask", pending).err).toContain("start-liaison");
+  expect(cli("decide", "start-liaison", "demo").code).toBe(0);
+
+  const liaison = { ...shell, address: "replacement", foreground: { name: "agy", argv: ["agy"] },
+    status: { app: "antigravity", state: "blocked" } };
+  state.terminals.push(liaison);
+  inProject.push({ terminal: liaison.address });
+  writeFileSync(stateFile, JSON.stringify(state));
+  expect(cli("lead", "demo", "--role", "liaison").out.trim()).toBe(liaison.address);
+  expect(cli("decide", "start-liaison", "demo").code).toBe(4);
+  expect(cli("decide", "ask", pending).code).toBe(4);
+  expect(await Bun.file(join(root, "sent.jsonl")).exists()).toBe(false);
+  liaison.status.state = "done";
+  writeFileSync(stateFile, JSON.stringify(state));
+  expect(cli("decide", "ask", pending).code).toBe(0);
+  expect(JSON.parse(read(join(root, "sent.jsonl")))).toMatchObject({ to: liaison.address });
+});
+
+test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不发送", async () => {
+  sessions();
+  save("config.json", { hubSpace: "inbox", policy: { defaultAgent: "reader" } });
+  await cache(hostname(), [entry("reader")]);
+  const stateFile = join(root, "state.json");
+  const state = JSON.parse(read(stateFile));
+  const lead = { address: "owner", state: "live", labels: { "todo.role": "lead" },
+    foreground: { name: "2.0", argv: ["claude"] }, status: { app: "claude-code", state: "done" } };
+  state.terminals.push(lead);
+  state.spaces[0].tabs.push({ terminals: [{ terminal: lead.address }] });
+  writeFileSync(stateFile, JSON.stringify(state));
+  expect(JSON.parse(cli("dispatch", task).out).reportTo).toBe(lead.address);
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("--owner demo --send");
+
+  lead.status.state = "blocked";
+  writeFileSync(stateFile, JSON.stringify(state));
+  expect(cli("lead", "--owner", "demo", "--send", "稍后汇报").code).toBe(4);
+  expect(await Bun.file(join(root, "sent.jsonl")).exists()).toBe(false);
+  writeFileSync(join(data, "todo.md"), task);
+  const blocked = cli("dispatch", task);
+  expect(JSON.parse(blocked.out).reportTo).toBe(lead.address);
+  expect(blocked.err).toContain("blocked");
+
+  const shell = { foreground: { name: "zsh", argv: ["/bin/zsh"] }, status: null };
+  Object.assign(lead, shell);
+  writeFileSync(stateFile, JSON.stringify(state));
+  expect(cli("lead", "--owner", "demo", "--send", "已完成").out.trim()).toBe("sample-hub");
+  const sent = read(join(root, "sent.jsonl"));
+  expect(JSON.parse(sent)).toMatchObject({ to: "sample-hub", message: "已完成" });
+  Object.assign(state.terminals.find(t => t.address === "sample-hub"), shell);
+  writeFileSync(stateFile, JSON.stringify(state));
+  expect(cli("lead", "--owner", "demo", "--send", "再报").err).toContain("未在岗");
+  writeFileSync(join(data, "todo.md"), task);
+  expect(cli("dispatch", task, "--to", lead.address).code).toBe(1);
+  const dispatch = cli("dispatch", task);
+  expect(JSON.parse(dispatch.out).reportTo).toBeNull();
+  expect(dispatch.err).toContain("未在岗");
+  expect(cli("item", "comment", "--title", "校对目录", "意见").err).toContain("未在岗");
+  expect(read(join(root, "sent.jsonl"))).toBe(sent);
 });
 
 test("setup renders both vocabularies and reports missing, outdated and matching skill versions", () => {
@@ -299,7 +374,7 @@ for (const lang of ["en", "zh"]) {
     sessions();
     const stateFile = join(root, "state.json");
     const state = JSON.parse(read(stateFile));
-    const liaison = { address: "sample-liaison", state: "live", labels: { "todo.role": "liaison" } };
+    const liaison = { address: "sample-liaison", state: "live", foreground: { name: "agy" }, status: { app: "antigravity", state: "done" }, labels: { "todo.role": "liaison" } };
     state.terminals.push(liaison);
     state.spaces[0].tabs.push({ terminals: [{ terminal: liaison.address }] });
     writeFileSync(stateFile, JSON.stringify(state));

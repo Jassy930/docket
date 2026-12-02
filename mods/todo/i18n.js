@@ -195,7 +195,7 @@ export const ui = {
     alreadyDone: "这条已经完成了",
     depMissing: (id) => `id:${id}（找不到）`,
     depsOpen: (list) => `依赖还没完成：${list}。完成后再派发，或者去掉这条的 dep:`,
-    sessionGone: (addr) => `会话 ${addr} 不存在或已经结束`,
+    sessionGone: (addr) => `会话 ${addr} 没有在岗的前台 agent，未发通知`,
     sessionBlocked: (addr) => `会话 ${addr} 正停在对话框上（blocked），先去处理，再发`,
     sessionSpace: (addr) => `找不到会话 ${addr} 所在的 space`,
     assigned: (addr) => `已经有 agent ${addr} 在处理这条（要在原会话里继续，用 --to ${addr}）`,
@@ -212,8 +212,7 @@ export const ui = {
     hours: (n) => `${n} 小时`,
     days: (n) => `${n} 天`,
     originalBlocked: (addr) => `原会话 ${addr} 正停在对话框上`,
-    ownerBlocked: (addr) => `${addr} 正停在对话框上，请先去处理`,
-    noOwner: (hub) => `没有找到项目负责会话或 ${hub} 中带 todo.role=hub 的会话`,
+    noOwner: (hub) => `项目负责人和 ${hub} 中带 todo.role=hub 的中枢均未在岗`,
     notice: (due, title) => `${due ? "到期" : "需要你处理"}：${title}`,
     noticeCount: (n) => `${n} 项事项需要你看一下`,
     loadError: (error) => `无法加载事项：${error}`,
@@ -238,7 +237,8 @@ export const ui = {
     mustConfirm: (tag) => `只有带 #${tag} 的事项可以确认`,
     mustDecide: (tag) => `这条不带 #${tag}`,
     dispatchHeld: (tag) => `这条带 #${tag}，用户确认（去掉标签）之后才能派发`,
-    missingLiaison: (space, tag) => `${space} 没有联络员（bun bin/decide.js start-liaison <space> 可以启动一个）。事项已经是 #${tag}，面板会提醒用户`,
+    roleMissing: (space, role) => `${space} 没有在岗的 ${role} 会话${role === "liaison" ? "，请用 start-liaison 启动联络员" : ""}`,
+    missingLiaison: (space, tag) => `${space} 没有在岗的联络员（bun bin/decide.js start-liaison <space> 可以启动一个）。事项已经是 #${tag}，面板会提醒用户`,
     liaisonTask: (space, script, token, tag, role) => `你是 ${space} 项目的联络员。请先读 ${role}，用 bun "${script}" list --space "${token}" 查看本项目的 #${tag} 事项，向用户说明背景、选项和建议。用户决定后，用同一脚本的 answer 命令写回事项。`,
     askLiaison: (title, script, token, guide) => `新的待拍板事项：「${title}」。请用 bun "${script}" list --space "${token}" 查看事项。${guideSection("zh", guide, "待拍板事项")}`,
   },
@@ -339,7 +339,7 @@ export const ui = {
     alreadyDone: "This task is already complete",
     depMissing: (id) => `id:${id} (missing)`,
     depsOpen: (list) => `Unfinished dependencies: ${list}. Complete them or remove the dep: field before dispatching.`,
-    sessionGone: (addr) => `Session ${addr} is missing or has ended`,
+    sessionGone: (addr) => `No foreground agent in session ${addr}. Nothing was sent.`,
     sessionBlocked: (addr) => `Session ${addr} is blocked at a dialog. Handle it before sending.`,
     sessionSpace: (addr) => `Could not find the space for session ${addr}`,
     assigned: (addr) => `Agent ${addr} is already handling this task. Use --to ${addr} to continue the session.`,
@@ -356,8 +356,7 @@ export const ui = {
     hours: (n) => `${n}h`,
     days: (n) => `${n}d`,
     originalBlocked: (addr) => `The original session ${addr} is blocked`,
-    ownerBlocked: (addr) => `${addr} is waiting at a dialog. Handle it before retrying.`,
-    noOwner: (hub) => `No project owner or session labeled todo.role=hub in ${hub}`,
+    noOwner: (hub) => `No active project owner or hub agent labeled todo.role=hub in ${hub}`,
     notice: (due, title) => `${due ? "Due" : "Needs attention"}: ${title}`,
     noticeCount: (n) => `Tasks needing attention: ${n}`,
     loadError: (error) => `Could not load tasks: ${error}`,
@@ -382,25 +381,30 @@ export const ui = {
     mustConfirm: (tag) => `Only tasks tagged #${tag} can be confirmed`,
     mustDecide: (tag) => `This task does not have #${tag}`,
     dispatchHeld: (tag) => `This task has #${tag}. The user must confirm it before dispatch.`,
-    missingLiaison: (space, tag) => `No liaison in ${space}. Use bun bin/decide.js start-liaison <space> to start one. The panel displays the #${tag} item.`,
+    roleMissing: (space, role) => `No active ${role} in ${space}.${role === "liaison" ? " Use start-liaison to start one." : ""}`,
+    missingLiaison: (space, tag) => `No active liaison in ${space}. Use bun bin/decide.js start-liaison <space> to start one. The panel displays the #${tag} item.`,
     liaisonTask: (space, script, token, tag, role) => `You are the liaison for ${space}. Read ${role} first. Run bun "${script}" list --space "${token}" to review #${tag} items. Explain the context, options and recommendation to the user, then record their decision with the same script's answer command.`,
     askLiaison: (title, script, token, guide) => `A decision is needed on “${title}”. Run bun "${script}" list --space "${token}" to review the item. ${guideSection("en", guide, "Pending decisions")}`,
   },
 };
 
-export function dispatchTask(lang, item, to, reportTo) {
+export function dispatchTask(lang, item, to, reportTo, reportCommand) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
   const report = reportTo && reportTo !== to;
   const body = [item.title, item.prompt || item.detail].filter(Boolean)
     .join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
   if (lang === "zh") return [
     to ? "接下来请推进这条 todo 事项：" : "", body, `（这是 todo 事项「${item.title}」。`,
-    report ? `完成、卡住或需要用户拍板时，用 hc send ${reportTo} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
+    report ? (reportCommand
+      ? `完成、卡住或需要用户拍板时，用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。`
+      : `汇报前运行 hc get ${reportTo} --json，确认前台 agent 在岗且未 blocked 后，再用 hc send ${reportTo} "<事项标题>：<一句话结论或问题>" 汇报。缺岗或 blocked 时停下并提示人工处理。`) : "",
     `不要启动其他 agent；不要改 todo.md 里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`,
   ].join("");
   return [
     to ? "Continue this task. " : "", body, ` (Task: “${item.title}”. `,
-    report ? `When finished, blocked, or in need of a decision, report using hc send ${reportTo} "<task title>: <one-sentence outcome or question>". ` : "",
+    report ? (reportCommand
+      ? `When finished, blocked, or in need of a decision, report using ${reportCommand} "<task title>: <one-sentence outcome or question>". `
+      : `Before reporting, run hc get ${reportTo} --json. Only if the agent is in the foreground and unblocked, use hc send ${reportTo} "<task title>: <one-sentence outcome or question>". Otherwise ask for manual handling. `) : "",
     `Do not start other agents or change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in todo.md.)`,
   ].join("");
 }
