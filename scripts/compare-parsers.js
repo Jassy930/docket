@@ -27,8 +27,14 @@ for (const file of files) {
       if (line.includes(marker)) mentions.set(marker, mentions.get(marker) + 1);
     }
   }
-  const before = legacy.parse(source);
-  const after = parse(source);
+  // This compares protocol fields on legacy data. Project placement and per-file
+  // occurrence numbers depend on the split, which this read-only check does not perform.
+  const stripProject = (line) => line.replace(/\s+space:\S+/g, "");
+  const normalized = source.split("\n").map((line) =>
+    /^\s*- \[[ xX]\] /.test(line) ? stripProject(line) : line).join("\n");
+  const before = legacy.parse(source).map(({ space, group, nth, ...item }) =>
+    ({ ...item, line: stripProject(item.line) }));
+  const after = parse(normalized).map(({ group, nth, ...item }) => item);
   if (before.length !== after.length) throw Error(`${file}: item count differs (${before.length} vs ${after.length})`);
   before.forEach((item, i) => {
     if (isDeepStrictEqual(item, after[i])) return;

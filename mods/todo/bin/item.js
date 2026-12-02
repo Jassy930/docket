@@ -99,7 +99,7 @@ async function notify(cmd, it, note, date, config) {
       msg = messages.confirm(it.title);
       break;
     case "comment":
-      msg = messages.comment(it.title, note, date, import.meta.dir, it.nth);
+      msg = messages.comment(it.title, note, date, import.meta.dir, it.nth, it.group ?? "_inbox");
       break;
     case "reject": {
       const ag = it.agent && getAgent(it.agent);

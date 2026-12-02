@@ -385,7 +385,7 @@ export default class Todo extends View {
     }, (cx) => {
       this.cmt.set_value("");
       this.commenting = null;
-      this.notifyOwner(cx, it, this.wake.comment(it.title, note, date, `${this.dir}/bin`, it.nth));
+      this.notifyOwner(cx, it, this.wake.comment(it.title, note, date, `${this.dir}/bin`, it.nth, it.group ?? "_inbox"));
     });
   }
 

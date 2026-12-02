@@ -33,17 +33,20 @@ mkdir -p "$APP/mods" && mkdir "$MOD" && cp -R "$SRC/." "$MOD/"
 
 目标已存在时 `mkdir "$MOD"` 会失败，先处理重名再继续。对安装副本运行 `herdr-app check "$MOD"`，确认退出码为 0。首次安装时，Herdr 会按 `mod.json` 的 `"place": "right"` 把事项侧栏加到当前个人布局的右侧。确认侧栏出现，再运行 `herdr-app status`，把返回的 `layout` 和实际安装的 mod 目录名记入安装汇报，供卸载时使用。
 
-## 3. 选择语言和事项文件
+## 3. 选择语言和事项目录
 
-问用户要中文（`zh`）还是英文（`en`），要在数据目录建文件，还是用自己仓库里的路径。把 `TODO` 设为实际绝对路径，默认 `TODO="$DATA/todo.md"`。按需建文件，并确认可写。
+问用户要中文（`zh`）还是英文（`en`），事项放在数据目录下还是自己仓库里的专用目录。把 `TODO` 设为所选的绝对路径，默认 `TODO="$DATA/todo"`。
 
 ```sh
-mkdir -p "$DATA" "$(dirname "$TODO")"
-test -e "$TODO" || (set -C; : > "$TODO")
-test -f "$TODO" && test -w "$TODO"
+mkdir -p "$DATA" "$TODO"
+test -d "$TODO" && test -w "$TODO"
 ```
 
-确认路径正确、文件可写，已有文件内容保留。归档在它旁边的 `archive/`。
+每个项目一个 Markdown 文件。用 space 名作文件名，去掉首尾空白，把连续的空白或 `/\:*?"<>|` 换成一个连字符，中文保留。例如 `My Library` 对应 `My-Library.md`。保留名 `_inbox.md` 用于未关联的事项。大小写不敏感的文件系统上，只差大小写的项目会共用一个文件。月档放在 `archive/<项目>/YYYY-MM.md`。
+
+Herdr 中的项目改名后，把事项文件和已有的归档子目录一起改名。例如从 Library 改为 My Library 时，在事项目录中运行 `mv Library.md My-Library.md`，有归档时再运行 `mv archive/Library archive/My-Library`。
+
+**从 0.1.x 升级**时先备份旧清单和归档。按顶层事项的 `space:` 将整块（含子项、详情和引用）分到项目文件，无项目的放进收件箱。移除事项行上的旧项目标记，月档同样按项目拆分。核对各块完整后，在配置中删除 `todoFile`，写入 `todoDir`，再渲染说明并重新加载侧栏。0.2.0 遇到旧配置会提示迁移。
 
 ## 4. 读取可用 agent
 
@@ -70,7 +73,7 @@ bun -e 'const c=await Bun.file(process.argv[1]).json(); for (const [m,s] of Obje
 {
   "version": 1,
   "lang": "zh",
-  "todoFile": "/absolute/path/to/tasks.md",
+  "todoDir": "/absolute/path/to/tasks",
   "hubSpace": "inbox",
   "agents": {},
   "policy": {
@@ -84,7 +87,7 @@ bun -e 'const c=await Bun.file(process.argv[1]).json(); for (const [m,s] of Obje
 }
 ```
 
-通常 `agents` 可留空。按需覆盖 `app`（hc 实际记录的 agent 名）、`extraArgs: []` 或 `taskArg`（放在首条任务前的参数数组，例如 `["-i"]`，null 表示单独传任务）。运行 `bun "$MOD/bin/setup.js" status`，确认 `config.configured` 为 true，路径、语言、策略和实际参数符合选择。
+通常 `agents` 可留空。按需覆盖 `app`（hc 实际记录的 agent 名）、`extraArgs: []` 或 `taskArg`（放在首条任务前的参数数组，例如 `["-i"]`，null 表示单独传任务）。运行 `bun "$MOD/bin/setup.js" status`，确认 `config.configured` 为 true，事项目录、顶层文件数 `fileCount`、语言、策略和实际参数符合选择。
 
 ## 6. 渲染并链接说明
 
@@ -140,7 +143,7 @@ bun "$MOD/bin/lead.js" "$HUB" --role hub
 
 明确询问用户是否同意新增只读样例、派给合适且费用最低的已安装 agent，并由用户在面板验收。用户不同意就整步跳过。同意后选有可联系 leader 或中枢的项目，记录 agent key 为 `SMOKE_KEY`。
 
-向事项文件追加一条样例，例如 `- [ ] 核对文档标题 space:library`，下方缩进写 `> 只读 README 标题，汇报标题原文，保持文件原样。`。替换为实际 space 标记，把 `LINE` 设为完整事项行，`SPACE` 设为实际 space 名。先确认负责会话查询能返回终端，再派发。
+向所选项目的事项文件（例如 `$TODO/library.md`）追加样例 `- [ ] 核对文档标题`，下方缩进写 `> 只读 README 标题，汇报标题原文，保持文件原样。`。把 `LINE` 设为完整事项行，`SPACE` 设为实际 space 名。先确认负责会话查询能返回终端，再派发。
 
 ```sh
 bun "$MOD/bin/lead.js" --owner "$SPACE"

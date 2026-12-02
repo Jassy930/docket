@@ -33,17 +33,20 @@ mkdir -p "$APP/mods" && mkdir "$MOD" && cp -R "$SRC/." "$MOD/"
 
 An existing directory makes `mkdir "$MOD"` fail. Stop and resolve the name before continuing. Run `herdr-app check "$MOD"` on the installed folder and require exit 0. On first install, Herdr reads `"place": "right"` from `mod.json` and adds the Tasks sidebar to the right of the current personal layout. Confirm it appears, then run `herdr-app status`. Record its `layout` field and the installed mod folder name for removal.
 
-## 3. Choose language and task file
+## 3. Choose the language and task directory
 
-Ask for English (`en`) or Chinese (`zh`), and a new task file in the data home or a file in a repository the user chooses. Set `TODO` to its absolute path (default `TODO="$DATA/todo.md"`). Create a writable task file if needed.
+Ask for English (`en`) or Chinese (`zh`) and a dedicated directory for tasks in the data home or the user's repository. Set `TODO` to the chosen absolute path. The default is `TODO="$DATA/todo"`.
 
 ```sh
-mkdir -p "$DATA" "$(dirname "$TODO")"
-test -e "$TODO" || (set -C; : > "$TODO")
-test -f "$TODO" && test -w "$TODO"
+mkdir -p "$DATA" "$TODO"
+test -d "$TODO" && test -w "$TODO"
 ```
 
-Confirm the path and that an existing file kept its contents. The archive will live in `archive/` next to this file.
+Each project has one Markdown file. Trim the space name and replace each run of whitespace or `/\:*?"<>|` with one hyphen. Preserve other characters, including Chinese. For example, `My Library` maps to `My-Library.md`. The reserved name `_inbox.md` holds unassigned tasks. On case-insensitive file systems, names differing only by case share a file. Monthly archives go in `archive/<project>/YYYY-MM.md`.
+
+When renaming a Herdr space, rename its file and any archive directory as well. For example, after renaming Library to My Library, run `mv Library.md My-Library.md` in the task directory and, if there is an archive, `mv archive/Library archive/My-Library`.
+
+**Upgrading from 0.1.x** requires moving existing data first. Back up the old list and archives. Split whole top-level blocks, including children, details and quotes, into files using the old `space:` marker. Put unassigned blocks in the inbox. Remove the old project marker from task lines and split monthly archives by project too. After verifying the blocks, replace `todoFile` in the config with `todoDir`, render the guides and reload the sidebar. Version 0.2.0 reports a migration error on the old setting.
 
 ## 4. Discover available agents
 
@@ -70,7 +73,7 @@ Write the answers to `$DATA/config.json` with your editor, e.g. `"${EDITOR:-vi}"
 {
   "version": 1,
   "lang": "en",
-  "todoFile": "/absolute/path/to/tasks.md",
+  "todoDir": "/absolute/path/to/tasks",
   "hubSpace": "inbox",
   "agents": {},
   "policy": {
@@ -84,7 +87,7 @@ Write the answers to `$DATA/config.json` with your editor, e.g. `"${EDITOR:-vi}"
 }
 ```
 
-Normally `agents` can stay empty. An override may contain `app` (hc's observed agent name), `extraArgs: []`, or `taskArg` (argument array preceding the task, e.g. `["-i"]`). A null value sends the task separately. Run `bun "$MOD/bin/setup.js" status`. Confirm `config.configured` is true, the resolved path and language are correct, and the policy and effective arguments match the answers.
+Normally `agents` can stay empty. An override may contain `app` (hc's observed agent name), `extraArgs: []`, or `taskArg` (argument array preceding the task, e.g. `["-i"]`). A null value sends the task separately. Run `bun "$MOD/bin/setup.js" status`. Confirm `config.configured` is true, the task directory, top-level `fileCount` and language are correct, and the policy and effective arguments match the answers.
 
 ## 6. Render and link instructions
 
@@ -140,7 +143,7 @@ When appointing the session chosen via `policy.leaderAgent`, give it the absolut
 
 Ask explicitly for permission to add a read-only sample, launch the user's lowest-cost suitable installed agent and have the user review it in the panel. If declined, skip the whole step. Agree on a project with a reachable leader or hub and the key `SMOKE_KEY`.
 
-Append a sample to the task file, e.g. `- [ ] Check the document title space:library` with an indented `> Read the README heading, report its title, and change no files.` Use the actual space token. Set `LINE` to the exact checkbox line and `SPACE` to the actual space name. Continue to dispatch only if the owner lookup returns a terminal.
+Append a sample to the chosen project file (for example, `$TODO/library.md`). Use `- [ ] Check the document title` with an indented `> Read the README heading, report its title, and change no files.` Set `LINE` to the exact checkbox line and `SPACE` to the actual space name. Continue to dispatch only if the owner lookup returns a terminal.
 
 ```sh
 bun "$MOD/bin/lead.js" --owner "$SPACE"

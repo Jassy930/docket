@@ -9,19 +9,19 @@ metadata:
 
 When appointed project leader, or when a worker report (`<hc from=…>`) or panel event arrives, read “Taking ownership” in `{{SKILL_DIR}}/roles/leader.md`. A new leader takes up the role. An existing owner rebuilds state from the file and live session list, then follows the section for that event.
 
-Read `{{TODO_DIR}}` before editing. For “remind me to …”, append an unchecked item. For “what's left?”, list open items with their dates and blockers. Change the requested lines only. The panel watches this file and other sessions may be editing it.
+Read `{{TODO_DIR}}/<project>.md` before editing. Use the space name with outer whitespace trimmed and each run of whitespace or `/\:*?"<>|` replaced by a hyphen. Outside a project, use `{{TODO_DIR}}/_inbox.md`. For “remind me to …”, append an unchecked item. For “what's left?”, list open items with their dates and blockers. Change the requested lines only. The panel watches this file and other sessions may be editing it.
 
 ```markdown
-- [ ] Prepare the index space:library id:index
+- [ ] Prepare the index id:library-index
   The draft is ready for proofreading.
   > Check the headings against the table of contents and report missing entries.
   - [ ] Check page numbers
-- [ ] Export the booklet space:library dep:index
+- [ ] Export the booklet dep:library-index
 ```
 
-Keep the title short. Put detail for the user and quoted instructions for the worker immediately below it. Indent children two spaces. Use `space:` for a related project (replace spaces in the name with hyphens), `@YYYY-MM-DD` for a real due date, and unique `id:` / comma-separated `dep:` for prerequisites. Mark completed personal items `[x]` with `done:YYYY-MM-DD`. The panel archives eligible completed top-level blocks after three days in the adjacent `archive/YYYY-MM.md`.
+Keep the title short. Put detail for the user and quoted instructions for the worker immediately below it. Indent children two spaces. Use `@YYYY-MM-DD` for a real due date. Prefix each `id:` with its project so it is unique across projects. List prerequisite IDs in `dep:`, separated by commas. Mark completed personal items `[x]` with `done:YYYY-MM-DD`. The panel archives eligible completed top-level blocks after three days in `{{TODO_DIR}}/archive/<project>/YYYY-MM.md`.
 
-Append new top-level items at the end of the file. Insert a child at the end of its parent's whole block (detail, quoted lines and existing children). Never anchor an insert on another project's lines or between an item and its detail: nesting follows indentation, so a misplaced top-level line adopts the children that follow it.
+Append top-level items to the end of this project's file and children to the end of their parent's whole block. Edit only this project's file. To move a top-level item, use `bun '{{BIN}}/item.js' move "<exact line>" --space "<source>" --to "<destination>"`.
 
 Use `{{TAG_research}}` for a research item or `{{TAG_hub}}` to ask the hub to coordinate it. The owner and panel maintain `agent:`, `{{TAG_approval}}` (awaiting permission to dispatch), `{{TAG_intervention}}` (needs a decision) and `{{TAG_acceptance}}` (awaiting user review). Preserve assignments and pending review when editing.
 

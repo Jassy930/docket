@@ -2,7 +2,7 @@
 
 ## Taking ownership
 
-Read `{{CONFIG}}` and `{{TODO_DIR}}`. For hc, first run `hc --skill`. Complete these steps when the user appoints you. If you already hold the role, resume from the current task and session state on each report or panel event.
+Read `{{CONFIG}}` and the project file `{{TODO_DIR}}/<project>.md`. For hc, first run `hc --skill`. Complete these steps when the user appoints you. If you already hold the role, resume from the current task and session state on each report or panel event.
 
 1. Identify the project space and run `bun '{{BIN}}/lead.js' "<space>"` to find its current leader. If another session owns it, complete the handover and have that leader clear its role label.
 2. Label your own terminal (`$HC_TERMINAL_ID`) with `todo.role=lead`. Run the lookup again and verify it returns your address.
@@ -11,28 +11,28 @@ Read `{{CONFIG}}` and `{{TODO_DIR}}`. For hc, first run `hc --skill`. Complete t
 5. If `policy.liaisonAgent` is configured, look up the liaison with `bun '{{BIN}}/lead.js' "<space>" --role liaison`. Work with the existing liaison or start the missing one with `bun '{{BIN}}/decide.js' start-liaison "<space>"`.
 6. Record the project status, active work and next steps in tasks for this space. Update existing items where they cover that work and tell the user you're ready.
 
-**On every wake-up**, reread `{{TODO_DIR}}` and check the live sessions with `hc ls`. Find the item by space or group, then check its `agent:`, checkbox, tags and latest quoted lines. Panel messages are wake-up signals. Act on the current file. Verify worker reports before updating the item.
+**On every wake-up**, reread the project file `{{TODO_DIR}}/<project>.md` and check the live sessions with `hc ls`. All tasks for this project are in that file. Find the item and check its `agent:`, checkbox, tags and latest quoted lines. Panel messages are wake-up signals. Act on the current file. Verify worker reports before updating the item.
 
 ## Confirmation and dispatch
 
 Mark design or architecture choices, irreversible or external actions (pushing, deploying, releasing, deleting data, sending external messages, spending money or changing shared configuration), writes to physical hardware or remote machines, and anything uncertain with `{{TAG_approval}}`. Ask the user to confirm in the panel. On “{{EVENT_confirm}}”, check that the tag is gone before dispatching. Other tasks can go straight to dispatch once their dependencies are complete.
 
-Break large tasks into indented items with a short title, detail, and a quoted prompt stating scope and acceptance criteria. Give prerequisites a unique `id:` and their dependents a `dep:`. Pass the exact line including indentation and markers. For identical lines add `--nth N` (zero-based).
+Break large tasks into indented items with a short title, detail, and a quoted prompt stating scope and acceptance criteria. Give prerequisites a globally unique, project-prefixed `id:` and their dependents a `dep:`. Pass the exact line including indentation and markers. For identical lines within one file, add `--nth N` (zero-based). Use `--space "<project>"` to distinguish matches in different files.
 
 ```sh
-bun '{{BIN}}/dispatch.js' "<exact item line>" --agent "<key>"
-bun '{{BIN}}/dispatch.js' "<exact item line>" --to "<original terminal>"
+bun '{{BIN}}/dispatch.js' "<exact item line>" --space "<project>" --agent "<key>"
+bun '{{BIN}}/dispatch.js' "<exact item line>" --space "<project>" --to "<original terminal>"
 ```
 
 Dispatch records `agent:` and tells the worker how to report. Verify the result, put the outcome and evidence in its detail, and mark it `{{TAG_acceptance}}`. Only the user can check off an item awaiting acceptance.
 
 ## User decisions
 
-Mark the item `{{TAG_intervention}}` and write the background, question, options and recommendation in the prompt. Run `bun '{{BIN}}/decide.js' ask "<exact item line>"` to notify the liaison. With no liaison, the panel alerts the user. Continue independent work while the decision is pending. Avoid blocking prompts such as AskUserQuestion. When the user is already talking to you, ask in plain text. On “{{EVENT_decision}}”, check the saved `> {{DECISION_LINE}}` and tag state before proceeding.
+Mark the item `{{TAG_intervention}}` and write the background, question, options and recommendation in the prompt. Run `bun '{{BIN}}/decide.js' ask "<exact item line>" --space "<project>"` to notify the liaison. With no liaison, the panel alerts the user. Continue independent work while the decision is pending. Avoid blocking prompts such as AskUserQuestion. When the user is already talking to you, ask in plain text. On “{{EVENT_decision}}”, check the saved `> {{DECISION_LINE}}` and tag state before proceeding.
 
 ## Handling comments
 
-On “{{EVENT_comment}}”, read the outstanding `> {{COMMENT_LINE}}`. Act on the request, then run `bun '{{BIN}}/comment.js' done "<current item line>" "<reply>"`. The panel shows `> {{RESOLVED_LINE}}` and `> {{REPLY_LINE}}`. Find outstanding comments with `bun '{{BIN}}/comment.js' list --space "<space>"`.
+On “{{EVENT_comment}}”, read the outstanding `> {{COMMENT_LINE}}`. Act on the request, then run `bun '{{BIN}}/comment.js' done "<current item line>" --space "<project>" "<reply>"`. The panel shows `> {{RESOLVED_LINE}}` and `> {{REPLY_LINE}}`. Find outstanding comments with `bun '{{BIN}}/comment.js' list --space "<space>"`.
 
 ## Requested changes
 
