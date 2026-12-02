@@ -68,25 +68,16 @@ const agentOnDuty = owner && getAgent(owner);
 const reportTo = agentOnDuty ? owner : null;
 if (!reportTo) console.error(words.noOwner(config.hubSpace));
 else if (agentOnDuty.status === "blocked") console.error(words.sessionBlocked(owner));
-// 远端执行者只有 hc，无法通过本机的 mod 路径运行汇报脚本。
-const reportCommand = reportTo && !space.machine
+const reportCommand = reportTo && reportTo !== to
   ? `bun ${Bun.$.escape(import.meta.dir + "/lead.js")} --owner ${Bun.$.escape(space.name)} --send` : null;
 
 // 不换行：task 是粘贴进去回车发送的，一段话最稳。
-const task = dispatchTask(config.lang, item, to, reportTo, reportCommand);
+const task = dispatchTask(config.lang, item, to, reportCommand, space.machine ? localMachine : null);
 
 let res;
 if (to) {
-  // 对方刚启动、输出还没稳定时 hc 会拒收（什么都没打进去），等一等再试，最多约 30 秒。
-  for (let i = 0; ; i++) {
-    try {
-      sendToAgent(to, task, words);
-      break;
-    } catch (err) {
-      if (i >= 15 || !err.message.includes("still starting")) die(err.message, err.exitCode);
-      await Bun.sleep(2000);
-    }
-  }
+  try { await sendToAgent(to, task, words); }
+  catch (err) { die(err.message, err.exitCode); }
   res = { terminal: to, tab: null };
 } else {
   let launch;

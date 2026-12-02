@@ -8,7 +8,7 @@ Ask which machine runs the Herdr window. There, run `bun --version`, `hc --versi
 
 ## 2. Install the panel
 
-Ask where to add it. Before copying, read the recipe and source files. Explain that the panel writes tasks, archives and the agent cache outside the mod, and reads the config and rendered skill. It runs Bun helpers, hc and Herdr commands, can open agent sessions, and has no direct network calls. Confirm the destination with the user.
+Ask where to add it. Before copying, read the recipe and source files. Explain that the panel writes tasks, archives and the agent cache outside the mod, and reads the config and rendered skill. It runs Bun helpers, hc and Herdr commands, can open agent sessions, and reads Alma’s local sleep table to wake a sleeping recipient through the loopback service before delivery. Confirm the destination with the user.
 
 Both installation paths use these two directories.
 

@@ -20,8 +20,8 @@ function sh(cmd, ...args) {
   if (r.exitCode !== 0) die(`${cmd} ${args[0]} 失败：${r.stderr.toString() || r.stdout.toString()}`);
   return r.stdout.toString();
 }
-function send(to, msg) {
-  try { sendToAgent(to, msg, words); }
+async function send(to, msg) {
+  try { await sendToAgent(to, msg, words); }
   catch (err) { die(err.message, err.exitCode); }
 }
 
@@ -37,7 +37,7 @@ if (cmd === "start-liaison" && !config.policy.liaisonAgent)
 const spaces = cmd === "ask" && !config.policy.liaisonAgent
   ? [] : JSON.parse(sh("herdr-app", "ls")).spaces;
 const spaceOf = (it) => spaces.find((s) => slug(s.name) === (it.space ?? it.group)) ?? null;
-const leaderOf = (it) => findOwner(spaceOf(it), spaces, config);
+const leaderOf = (it) => findOwner(spaceOf(it), spaces, config, cmd === "answer" ? words : null);
 
 if (cmd === "start-liaison") {
   const sp = spaces.find((s) => slug(s.name) === slug(line ?? ""));
@@ -90,9 +90,9 @@ if (cmd === "ask") {
     process.exit(0);
   }
   const sp = spaceOf(it);
-  const liaison = sp && findRole(sp, "liaison");
+  const liaison = sp && findRole(sp, "liaison", words);
   if (!liaison) die(words.missingLiaison(sp?.name ?? (it.space ?? it.group ?? "—"), tag), 2);
-  send(liaison, words.askLiaison(it.title, import.meta.path, slug(sp.name), liaisonGuide));
+  await send(liaison, words.askLiaison(it.title, import.meta.path, slug(sp.name), liaisonGuide));
   console.log(JSON.stringify({ notified: liaison }));
   process.exit(0);
 }
@@ -111,6 +111,6 @@ for (let i = 0; i < 3 && !wrote; i++) {
 }
 if (!wrote) die("todo.md 一直在被改，决定没有写回，请稍后重试");
 const leader = leaderOf(it);
-if (leader) send(leader, wakeMessages(config.lang, leaderGuide).decision(it.title, decision));
+if (leader) await send(leader, wakeMessages(config.lang, leaderGuide).decision(it.title, decision));
 else console.error(words.noOwner(config.hubSpace));
 console.log(JSON.stringify({ written: true, notified: leader }));

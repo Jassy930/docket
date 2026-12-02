@@ -197,7 +197,8 @@ export const ui = {
     alreadyDone: "这条已经完成了",
     depMissing: (id) => `id:${id}（找不到）`,
     depsOpen: (list) => `依赖还没完成：${list}。完成后再派发，或者去掉这条的 dep:`,
-    sessionGone: (addr) => `会话 ${addr} 没有在岗的前台 agent，未发通知`,
+    sessionGone: (addr, id) => `终端 ${addr}（会话 ID：${id || "未知"}）没有在岗的前台 agent，未发通知`,
+    wakeFailed: (addr, id, reason) => `唤醒终端 ${addr}（会话 ID：${id || "未知"}）失败：${reason}`,
     sessionBlocked: (addr) => `会话 ${addr} 正停在对话框上（blocked），先去处理，再发`,
     sessionSpace: (addr) => `找不到会话 ${addr} 所在的 space`,
     assigned: (addr) => `已经有 agent ${addr} 在处理这条（要在原会话里继续，用 --to ${addr}）`,
@@ -343,7 +344,8 @@ export const ui = {
     alreadyDone: "This task is already complete",
     depMissing: (id) => `id:${id} (missing)`,
     depsOpen: (list) => `Unfinished dependencies: ${list}. Complete them or remove the dep: field before dispatching.`,
-    sessionGone: (addr) => `No foreground agent in session ${addr}. Nothing was sent.`,
+    sessionGone: (addr, id) => `No foreground agent in terminal ${addr} (session ID: ${id || "unknown"}). Nothing was sent.`,
+    wakeFailed: (addr, id, reason) => `Could not wake terminal ${addr} (session ID: ${id || "unknown"}): ${reason}`,
     sessionBlocked: (addr) => `Session ${addr} is blocked at a dialog. Handle it before sending.`,
     sessionSpace: (addr) => `Could not find the space for session ${addr}`,
     assigned: (addr) => `Agent ${addr} is already handling this task. Use --to ${addr} to continue the session.`,
@@ -392,23 +394,20 @@ export const ui = {
   },
 };
 
-export function dispatchTask(lang, item, to, reportTo, reportCommand) {
+export function dispatchTask(lang, item, to, reportCommand, reportHost) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
-  const report = reportTo && reportTo !== to;
   const body = [item.title, item.prompt || item.detail].filter(Boolean)
     .join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
   if (lang === "zh") return [
     to ? "接下来请推进这条 todo 事项：" : "", body, `（这是 todo 事项「${item.title}」。`,
-    report ? (reportCommand
-      ? `完成、卡住或需要用户拍板时，用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。`
-      : `汇报前运行 hc get ${reportTo} --json，确认前台 agent 在岗且未 blocked 后，再用 hc send ${reportTo} "<事项标题>：<一句话结论或问题>" 汇报。缺岗或 blocked 时停下并提示人工处理。`) : "",
+    reportCommand ? `完成、卡住或需要用户拍板时，${reportHost ? `在派发主机 ${reportHost} 上` : ""}用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
+    reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
     `不要启动其他 agent；不要改 todo.md 里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`,
   ].join("");
   return [
     to ? "Continue this task. " : "", body, ` (Task: “${item.title}”. `,
-    report ? (reportCommand
-      ? `When finished, blocked, or in need of a decision, report using ${reportCommand} "<task title>: <one-sentence outcome or question>". `
-      : `Before reporting, run hc get ${reportTo} --json. Only if the agent is in the foreground and unblocked, use hc send ${reportTo} "<task title>: <one-sentence outcome or question>". Otherwise ask for manual handling. `) : "",
+    reportCommand ? `When finished, blocked, or in need of a decision, report${reportHost ? ` on the dispatch host ${reportHost}` : ""} using ${reportCommand} "<task title>: <one-sentence outcome or question>". ` : "",
+    reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
     `Do not start other agents or change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in todo.md.)`,
   ].join("");
 }

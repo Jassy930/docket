@@ -90,7 +90,7 @@ function run(...argv) {
   return r.stdout.toString();
 }
 
-function notify(cmd, it, note, date, config) {
+async function notify(cmd, it, note, date, config) {
   const messages = wakeMessages(config.lang, leaderGuide);
   let msg;
   switch (cmd) {
@@ -117,9 +117,9 @@ function notify(cmd, it, note, date, config) {
   }
   const spaces = JSON.parse(run("herdr-app", "ls")).spaces;
   const sp = findSpace(spaces, it.space ?? it.group);
-  const to = findOwner(sp, spaces, config);
+  const to = findOwner(sp, spaces, config, ui[config.lang]);
   if (!to) throw new Error(ui[config.lang].noOwner(config.hubSpace));
-  sendToAgent(to, msg, ui[config.lang]);
+  await sendToAgent(to, msg, ui[config.lang]);
   return `已通知负责会话 ${to}`;
 }
 
@@ -129,7 +129,7 @@ if (import.meta.main) {
     const args = readArgs(process.argv.slice(2));
     const { it, date } = await writeItem(args, config);
     console.log(`「${it.title}」已写入 todo.md`);
-    console.log(notify(args.cmd, it, args.note, date, config));
+    console.log(await notify(args.cmd, it, args.note, date, config));
   } catch (err) {
     console.error(`item: ${err.message}`);
     process.exitCode = 1;

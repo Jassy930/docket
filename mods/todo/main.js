@@ -7,12 +7,13 @@ import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
   props, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
-import { parse, toggle, remove, unflag, setAgent, addPromptLine, addComment, add, ymd, isDue, dueLabel, findSpace, withSpace, slug, keyOf } from "./todo.js";
+import { parse, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, findSpace, withSpace, slug, keyOf } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
-import { ui, protocol, tags, kinds, localTag, promptLine, wakeMessages } from "./i18n.js";
+import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
 
 const MOD_NAME = "todo";
+const deliveryTimeout = 200_000; // 包含 Alma 恢复、agent 启动和 hc 等待输入框空闲的时间。
 
 const FILTERS = [
   ["today", (it, today) => isDue(it, today)],
@@ -189,7 +190,7 @@ export default class Todo extends View {
     if (!it.space && !it.group && currentSpace()) args.push("--space", currentSpace().name);
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("bun", args, { cwd: this.dir, timeout: 60_000 });
+        const r = await exec("bun", args, { cwd: this.dir, timeout: deliveryTimeout });
         if (r.code !== 0) notify({ title: this.ui.dispatchError, body: (r.stderr || r.stdout).trim(), level: "error" });
         else if (r.stderr.trim()) notify({ title: this.ui.dispatchWarning, body: r.stderr.trim(), level: "warning" });
       } catch (e) {
@@ -212,7 +213,7 @@ export default class Todo extends View {
     cx.spawn(async () => {
       try {
         const r = await exec("bun", [`${this.dir}/bin/lead.js`, "--owner", it.space ?? it.group ?? "", "--send", msg],
-          { cwd: this.dir, timeout: 15_000 });
+          { cwd: this.dir, timeout: deliveryTimeout });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (err) {
         notify({ title: this.ui.notifyError, body: err.message, level: "warning" });
@@ -226,29 +227,32 @@ export default class Todo extends View {
       (cx) => this.notifyOwner(cx, it, this.wake.accept(it.title)));
   }
 
-  // Removing a tag can make two item lines identical. Dispatch with the new occurrence index.
   reject(cx) {
     const key = this.rejecting;
     const note = this.note.value().trim();
     if (!key || !note) return;
     const it = this.byKey(this.text, key);
     if (!it) { notify({ title: this.ui.missingItem, body: this.ui.rejectLost, level: "warning" }); return; }
-    const text = promptLine(this.lang, "feedback", ymd(new Date()), note);
-    let updated;
-    this.edit(cx, (s) => {
-      const items = parse(s);
-      const i = items.findIndex((x) => keyOf(x) === key);
-      if (i < 0) return s;
-      const { line, nth } = items[i];
-      const next = unflag(addPromptLine(s, line, nth, text), line, nth, tags.acceptance);
-      updated = parse(next)[i];
-      return next;
-    }, (cx) => {
-      this.note.set_value("");
-      this.rejecting = null;
-      const ag = agents().find((a) => a.address === it.agent);
-      if (ag && ag.status !== "blocked") this.dispatch(cx, updated, { to: it.agent });
-      else this.notifyOwner(cx, it, this.wake.reject(it.title, note, ag ? this.ui.originalBlocked(it.agent) : this.ui.originalEnded));
+    const busyKey = `${it.line}|${it.nth}`;
+    if (this.busy.has(busyKey)) return;
+    this.busy.add(busyKey);
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("bun", [`${this.dir}/bin/item.js`, "reject", it.line, "--nth", String(it.nth), "--", note],
+          { cwd: this.dir, timeout: deliveryTimeout });
+        // item 先写入意见再投递。通知失败时也要收起已经保存的意见。
+        if (r.stdout.trim() && this.rejecting === key && this.note.value().trim() === note) {
+          this.note.set_value("");
+          this.rejecting = null;
+        }
+        if (r.code || r.stderr.trim())
+          notify({ title: r.stdout.trim() ? this.ui.notifyError : this.ui.writeError, body: r.stderr.trim(), level: "warning" });
+      } catch (err) {
+        notify({ title: this.ui.notifyError, body: String(err), level: "warning" });
+      } finally {
+        this.busy.delete(busyKey);
+        cx.notify();
+      }
     });
   }
 
@@ -499,16 +503,14 @@ export default class Todo extends View {
       .child(line(this.ui.newSession, available.length ? available.map((a) =>
         pick(`new-${i}-${a.key}`, a.name, this.ui.startAgent(a.name), (_e, cx) => this.dispatch(cx, it, { agent: a.key })))
         : [div().text_color(t.dim).child(this.ui.noAgents)]))
-      .when(sessions.length > 0, (el) => el
-        // 只能发回原会话继续推进；换别的会话用“只关联”，或者开新会话。
-        .when(Boolean(it.agent && ctx.agents.get(it.agent)), (el) => el.child(line(this.ui.resume, [
-          pick(`to-${i}`, `${label(ctx.agents.get(it.agent))}`, this.ui.resumeIn(it.agent),
-            (_e, cx) => this.dispatch(cx, it, { to: it.agent }))])))
-        .child(line(this.ui.linkOnly, sessions.map((a) =>
-          pick(`ln-${i}-${a.address}`, label(a), this.ui.linkAgent(a.address), (_e, cx) => {
-            this.picking = null;
-            this.edit(cx, (s) => setAgent(s, it.line, it.nth, a.address));
-          })))));
+      .when(Boolean(it.agent), (el) => el.child(line(this.ui.resume, [
+        pick(`to-${i}`, label(ctx.agents.get(it.agent) ?? { address: it.agent }), this.ui.resumeIn(it.agent),
+          (_e, cx) => this.dispatch(cx, it, { to: it.agent }))])))
+      .when(sessions.length > 0, (el) => el.child(line(this.ui.linkOnly, sessions.map((a) =>
+        pick(`ln-${i}-${a.address}`, label(a), this.ui.linkAgent(a.address), (_e, cx) => {
+          this.picking = null;
+          this.edit(cx, (s) => setAgent(s, it.line, it.nth, a.address));
+        })))));
   }
 
   // 一条事项的公共信息，侧栏行和看板卡片共用。

@@ -26,10 +26,10 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "todo-test-"));
   data = join(root, "配置 文件");
   mkdirSync(data);
-  env = { ...process.env, HOME: root, LANG: "zh_CN.UTF-8", HERDR_TODO_HOME: data, PATH: `${root}:${process.env.PATH}` };
+  env = { ...process.env, HOME: root, LANG: "zh_CN.UTF-8", HERDR_TODO_HOME: data, ALMA_HERDR_SHARED_DIR: join(root, "sleep"), PATH: `${root}:${process.env.PATH}` };
   // 这些命令只读写临时目录里的模拟会话。
   const stub = `#!/usr/bin/env bun
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const [cmd, sub, arg] = process.argv.slice(2);
 const host = process.argv[1].split("/").at(-1);
 const state = JSON.parse(readFileSync(process.env.HOME + "/state.json"));
@@ -44,7 +44,11 @@ else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
   appendFileSync(process.env.HOME + "/closed.jsonl", arg + "\\n");
   result = {};
 } else if (host === "hc" && cmd === "send") {
-  appendFileSync(process.env.HOME + "/sent.jsonl", JSON.stringify({ to: sub, message: arg }) + "\\n");
+  appendFileSync(process.env.HOME + "/sent.jsonl", JSON.stringify({ to: sub, message: arg, from: process.env.HC_TERMINAL_ID }) + "\\n");
+  if (state.resume && !process.env.HC_TERMINAL_ID && sub === state.resume) {
+    state.terminals.find(t => t.address === sub).foreground = { name: "codex" };
+    writeFileSync(process.env.HOME + "/state.json", JSON.stringify(state));
+  }
   result = {};
 } else if (host === "hc" && cmd === "label") result = {};
 else throw Error("未知测试命令 " + host + " " + cmd);
@@ -135,8 +139,9 @@ test("dispatch 使用目标机器缓存和两种任务参数形式，按配置�
   expect(JSON.parse(r.out)).toMatchObject({ wrote: true, reportTo: "sample-hub", agent: "writer" });
   const launched = JSON.parse(read(join(root, "launch.json")));
   expect(launched.argv).toEqual(worker.run);
-  expect(launched.task).toContain("hc get sample-hub --json");
-  expect(launched.task).toContain("hc send sample-hub");
+  expect(launched.task).toContain(`在派发主机 ${hostname()} 上`);
+  expect(launched.task).toContain("--owner demo --send");
+  expect(launched.task).not.toContain("hc send");
   expect(read(join(data, "todo.md"))).toContain("agent:sample-worker");
 
   rmSync(join(root, "launch.json"));
@@ -270,6 +275,75 @@ test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不�
   expect(dispatch.err).toContain("未在岗");
   expect(cli("item", "comment", "--title", "校对目录", "意见").err).toContain("未在岗");
   expect(read(join(root, "sent.jsonl"))).toBe(sent);
+});
+
+test("查找角色保留休眠会话，只在发送时唤醒，重新确认前台及 blocked", async () => {
+  sessions();
+  const stateFile = join(root, "state.json");
+  const state = JSON.parse(read(stateFile));
+  const owner = state.terminals[1];
+  owner.labels = { "todo.role": "lead", "alma.session": "codex:id:sample-session" };
+  state.spaces[0].tabs.push({ terminals: [{ terminal: owner.address }] });
+  const pane = { pane_id: `hc:${owner.address}`, agent: "codex", agent_session: { value: "sample-session" },
+    args: ["--model", "test model"], cwd: "/sample dir", asleep: true };
+  mkdirSync(env.ALMA_HERDR_SHARED_DIR);
+  const sleepFile = join(env.ALMA_HERDR_SHARED_DIR, "sleeping.json");
+  writeFileSync(sleepFile, JSON.stringify({ panes: [pane] }));
+  env.HC_TERMINAL_ID = "sample-sender";
+  const requests = [];
+  let outcome;
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    requests.push([req.method, new URL(req.url).pathname, await req.json()]);
+    if (outcome === "missing") return new Response(null, { status: 404 });
+    rmSync(sleepFile);
+    setTimeout(() => {
+      owner.foreground = { name: "codex" };
+      owner.status = { app: "codex", state: outcome };
+      writeFileSync(stateFile, JSON.stringify(state));
+    }, 80);
+    return Response.json({ ok: true });
+  } });
+  env.ALMA_PORT = String(server.port);
+  const send = async (status) => {
+    outcome = status;
+    if (status !== "gone") writeFileSync(sleepFile, JSON.stringify({ panes: [pane] }));
+    owner.foreground = { name: "zsh" };
+    owner.status = null;
+    writeFileSync(stateFile, JSON.stringify(state));
+    const proc = Bun.spawn([process.execPath, join(bin, "lead.js"), "--owner", "demo", "--send", "汇报"],
+      { cwd: root, env, stderr: "pipe", stdout: "pipe" });
+    return { code: await proc.exited, err: await new Response(proc.stderr).text() };
+  };
+  const sent = join(root, "sent.jsonl");
+  try {
+    owner.foreground = { name: "zsh" };
+    owner.status = null;
+    writeFileSync(stateFile, JSON.stringify(state));
+    expect(cli("lead", "demo").out.trim()).toBe(owner.address);
+    expect(requests).toHaveLength(0);
+    expect((await send("blocked")).code).toBe(4);
+    expect(await Bun.file(sent).exists()).toBe(false);
+    expect((await send("idle")).code).toBe(0);
+    expect(JSON.parse(read(sent))).toEqual({ to: owner.address, message: "汇报", from: "sample-sender" });
+
+    state.resume = owner.address;
+    expect((await send("missing")).code).toBe(0);
+    const deliveries = read(sent).trim().split("\n").map(line => JSON.parse(line));
+    expect(deliveries.slice(1)).toEqual([
+      { to: owner.address, message: "cd -- '/sample dir' && 'codex' '--no-daemon' '--model' 'test model' 'resume' 'sample-session'" },
+      deliveries[0],
+    ]);
+    expect(requests).toEqual(Array(3).fill(["POST", "/api/herdr/wake", { pane: pane.pane_id }]));
+
+    rmSync(sleepFile);
+    const gone = await send("gone");
+    expect(gone.code).toBe(1);
+    expect(gone.err).toContain(owner.address);
+    expect(gone.err).toContain("sample-session");
+    expect(read(sent).trim().split("\n")).toHaveLength(3);
+  } finally {
+    server.stop(true);
+  }
 });
 
 test("setup renders both vocabularies and reports missing, outdated and matching skill versions", () => {
