@@ -21,6 +21,8 @@ Read `{{TODO_FILE}}` before editing. For “remind me to …”, append an unche
 
 Keep the title short. Put detail for the user and quoted instructions for the worker immediately below it. Indent children two spaces. Use `space:` for a related project (replace spaces in the name with hyphens), `@YYYY-MM-DD` for a real due date, and unique `id:` / comma-separated `dep:` for prerequisites. Mark completed personal items `[x]` with `done:YYYY-MM-DD`. The panel archives eligible completed top-level blocks after three days in the adjacent `archive/YYYY-MM.md`.
 
+Append new top-level items at the end of the file. Insert a child at the end of its parent's whole block (detail, quoted lines and existing children). Never anchor an insert on another project's lines or between an item and its detail: nesting follows indentation, so a misplaced top-level line adopts the children that follow it.
+
 Use `{{TAG_research}}` for a research item or `{{TAG_hub}}` to ask the hub to coordinate it. The owner and panel maintain `agent:`, `{{TAG_approval}}` (awaiting permission to dispatch), `{{TAG_intervention}}` (needs a decision) and `{{TAG_acceptance}}` (awaiting user review). Preserve assignments and pending review when editing.
 
 ## Roles
