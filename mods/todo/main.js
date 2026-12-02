@@ -1,4 +1,4 @@
-// 事项面板：读写 todo.md，外部修改自动刷新；截止日期、过滤、Dock 角标、到期提醒、关联 space；
+// 事项面板：读写各项目的事项文件，外部修改自动刷新；截止日期、过滤、Dock 角标、到期提醒、关联 space；
 // 同一个 mod 两种身份：停靠在布局里是面板；以浮层打开（mod.open / 命令面板）是“快速新增”弹窗。
 // 弹窗副本只负责新增，不碰角标、提醒和监听，避免两个副本互相干扰。
 import { View, div } from "gpui-kit";
@@ -7,7 +7,7 @@ import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
   props, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
-import { parse, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, findSpace, slug, keyOf } from "./todo.js";
+import { parseFile, projectFile, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
@@ -26,6 +26,7 @@ const STATUS = { working: "working", blocked: "blocked", done: "finished", idle:
 
 const currentSpace = () => spaces().find((s) => s.id === focused()?.space) ?? null;
 // 需要用户看一眼的事项：主会话打了状态标签的未完成事项。
+const lineKey = (it) => `${it.file}|${it.nth}|${it.line}`;
 const needsYou = (it) => !it.done && it.flags.length > 0;
 
 export default class Todo extends View {
@@ -38,7 +39,7 @@ export default class Todo extends View {
     this.agePending = new Set();
     this.dir = `${appHome()}/mods/${MOD_NAME}`;
     this.agentCache = null;
-    this.text = null; // 上次读到的文件内容，也是写入时的 expected
+    this.files = new Map();
     this.today = ymd(new Date());
     this.badge = undefined; // 上次设的角标，变了才再调 setBadge
     this.busy = new Set(); // 正在派发的事项，防连点
@@ -58,27 +59,24 @@ export default class Todo extends View {
     this.setLanguage("en");
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("bun", [`${this.dir}/bin/config.js`], { cwd: this.dir });
-        if (r.code !== 0) throw new Error(r.stderr.trim() || r.stdout.trim());
-        const { config, localMachine, cacheFile, todoDir, skill, leaderGuide } = JSON.parse(r.stdout);
+        const { config, localMachine, cacheFile, files, skill, leaderGuide } = await this.readConfig();
         this.config = config;
         this.wake = wakeMessages(config.lang, leaderGuide);
         this.skillMatches = skill.matches;
         this.setLanguage(config.lang);
         this.initInputs(cx);
-        this.path = config.todoFile;
         this.localMachine = localMachine;
         this.cacheFile = cacheFile;
-        await this.load(cx);
+        await this.load(cx, files);
         this.ready = true;
         cx.notify();
         if (this.isPanel) {
           cx.spawn(async (cx) => this.refreshAgents(cx, currentSpace()?.machine ?? null));
-          if (this.text !== null) cx.spawn(() => this.archiveAndCleanup());
+          if (this.files.size) cx.spawn(() => this.archiveAndCleanup());
         }
         if (!this.overlay) {
           try {
-            for (;;) { await watchFolder(todoDir); await this.load(cx); }
+            while ((await watchFolder(config.todoDir)).length) await this.load(cx);
           } catch (err) {
             notify({ title: this.ui.watchError, body: String(err), level: "warning" });
           }
@@ -92,7 +90,7 @@ export default class Todo extends View {
     // 日期只到天，一分钟查一次足够：跨过零点时刷新标签、角标，并提醒新到期的事项。
     cx.timer.every(60_000, (cx) => {
       const today = ymd(new Date());
-      if (today !== this.today) { this.today = today; if (this.isPanel && this.text !== null) this.archiveAndCleanup(); }
+      if (today !== this.today) { this.today = today; if (this.isPanel && this.files.size) this.archiveAndCleanup(); }
       cx.notify(); // “停了多久”按分钟刷新
       this.check();
     });
@@ -109,7 +107,7 @@ export default class Todo extends View {
       const title = this.input.value().trim();
       if (!title) return;
       this.input.set_value("");
-      this.edit(cx, (t) => add(t, title, this.lang), () => this.overlay && closeOverlay(this.overlay));
+      this.edit(cx, projectFile(currentSpace()?.name), (t) => add(t, title, this.lang), () => this.overlay && closeOverlay(this.overlay));
     });
     this.note = InputState.new({ placeholder: this.ui.rejectPlaceholder });
     this.note.on("submit", (_e, cx) => this.reject(cx));
@@ -151,20 +149,36 @@ export default class Todo extends View {
 
   async close() { if (this.isPanel) setBadge(null); }
 
-  async load(cx) {
-    const text = await readTextFile(this.path);
-    if (text !== this.text) { this.text = text; this.check(); cx.notify(); }
+  async readConfig() {
+    const r = await exec("bun", [this.dir + "/bin/config.js"], { cwd: this.dir });
+    if (r.code !== 0) throw new Error(r.stderr.trim() || r.stdout.trim());
+    return JSON.parse(r.stdout);
   }
 
-  // f 是对整份文本的变换。文件被别人抢先改过（写入被拒）就重读，再重放一次。
-  edit(cx, f, done) {
+  async load(cx, names) {
+    // 每批目录变化重列文件，以便发现新建和改名的项目。
+    names ??= (await this.readConfig()).files;
+    const entries = await Promise.all(names.map(async (file) =>
+      [file, await readTextFile(this.config.todoDir + "/" + file)]));
+    this.files = new Map(entries.filter(([, text]) => text !== null));
+    this.check();
+    cx.notify();
+  }
+
+  items() {
+    return [...this.files].flatMap(([file, text]) => parseFile(file, text));
+  }
+
+  edit(cx, file, f, done) {
+    const path = this.config.todoDir + "/" + file;
     cx.spawn(async (cx) => {
       for (let i = 0; i < 2; i++) {
-        const next = f(this.text);
-        if (next === this.text) return;
+        const expected = this.files.get(file) ?? null;
+        const next = f(expected);
+        if (next === expected) return;
         try {
-          await writeTextFile(this.path, next, this.text);
-          this.text = next;
+          await writeTextFile(path, next, expected);
+          this.files.set(file, next);
           this.check();
           cx.notify();
           done?.(cx);
@@ -179,14 +193,15 @@ export default class Todo extends View {
 
   // 派发交给 bin/dispatch.js（和主会话共用一套规则），它会在这一行写上 agent:<终端>，面板靠监听刷新。
   dispatch(cx, it, how) {
-    const key = `${it.line}|${it.nth}`;
+    const key = lineKey(it);
     if (this.busy.has(key)) return;
     this.busy.add(key);
     this.picking = null;
     cx.notify();
     const args = [`${this.dir}/bin/dispatch.js`, it.line, "--nth", String(it.nth),
       ...(how.to ? ["--to", how.to] : ["--agent", how.agent])];
-    if (!it.space && !it.group && currentSpace()) args.push("--space", currentSpace().name);
+    if (!how.to && !it.group && currentSpace()) args.push("--from-inbox", "--space", currentSpace().name);
+    else args.push("--space", it.group ?? "_inbox");
     cx.spawn(async (cx) => {
       try {
         const r = await exec("bun", args, { cwd: this.dir, timeout: deliveryTimeout });
@@ -202,7 +217,7 @@ export default class Todo extends View {
 
   // Commit the file edit before waking the owner to dispatch it.
   confirm(cx, it) {
-    this.edit(cx, (s) => unflag(s, it.line, it.nth, tags.approval),
+    this.edit(cx, it.file, (s) => unflag(s, it.line, it.nth, tags.approval),
       (cx) => this.notifyOwner(cx, it, this.wake.confirm(it.title)));
   }
 
@@ -211,7 +226,7 @@ export default class Todo extends View {
   notifyOwner(cx, it, msg) {
     cx.spawn(async () => {
       try {
-        const r = await exec("bun", [`${this.dir}/bin/lead.js`, "--owner", it.space ?? it.group ?? "", "--send", msg],
+        const r = await exec("bun", [`${this.dir}/bin/lead.js`, "--owner", it.group ?? "", "--send", msg],
           { cwd: this.dir, timeout: deliveryTimeout });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (err) {
@@ -222,22 +237,24 @@ export default class Todo extends View {
 
   accept(cx, it) {
     const key = keyOf(it);
-    this.edit(cx, (s) => { const cur = this.byKey(s, key); return cur ? toggle(s, cur.line, cur.nth, ymd(new Date())) : s; },
-      (cx) => this.notifyOwner(cx, it, this.wake.accept(it.title)));
+    this.edit(cx, it.file, (text) => {
+      const cur = parseFile(it.file, text).find((x) => keyOf(x) === key);
+      return cur ? toggle(text, cur.line, cur.nth, ymd(new Date())) : text;
+    }, (cx) => this.notifyOwner(cx, it, this.wake.accept(it.title)));
   }
 
   reject(cx) {
     const key = this.rejecting;
     const note = this.note.value().trim();
     if (!key || !note) return;
-    const it = this.byKey(this.text, key);
+    const it = this.items().find((x) => keyOf(x) === key);
     if (!it) { notify({ title: this.ui.missingItem, body: this.ui.rejectLost, level: "warning" }); return; }
-    const busyKey = `${it.line}|${it.nth}`;
+    const busyKey = lineKey(it);
     if (this.busy.has(busyKey)) return;
     this.busy.add(busyKey);
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("bun", [`${this.dir}/bin/item.js`, "reject", it.line, "--nth", String(it.nth), "--", note],
+        const r = await exec("bun", [`${this.dir}/bin/item.js`, "reject", it.line, "--nth", String(it.nth), "--space", it.group ?? "_inbox", "--", note],
           { cwd: this.dir, timeout: deliveryTimeout });
         // item 先写入意见再投递。通知失败时也要收起已经保存的意见。
         if (r.stdout.trim() && this.rejecting === key && this.note.value().trim() === note) {
@@ -258,7 +275,7 @@ export default class Todo extends View {
   // 角标 = 今天到期 + 已过期 + 需要你处理（带状态标签）的数量；新出现的合并成一条通知。
   check() {
     if (checking() || !this.isPanel) return;
-    const items = parse(this.text);
+    const items = this.items();
     const due = items.filter((it) => isDue(it, this.today));
     const asks = items.filter(needsYou);
     const n = new Set([...due, ...asks]).size;
@@ -271,15 +288,15 @@ export default class Todo extends View {
     const seen = JSON.parse(localStorage.getItem("reminded") ?? "{}");
     const keys = seen.date === this.today ? seen.keys ?? [] : [];
     const fresh = [
-      ...due.map((it) => ({ it, key: `due|${it.title}|${it.due}`, text: `${dueLabel(it.due, this.today, this.lang).text}  ${it.title}` })),
-      ...asks.flatMap((it) => it.flags.map((f) => ({ it, key: `${f}|${it.title}`, text: `#${localTag(f, this.lang)}  ${it.title}` }))),
+      ...due.map((it) => ({ it, key: `due|${keyOf(it)}|${it.due}`, text: `${dueLabel(it.due, this.today, this.lang).text}  ${it.title}` })),
+      ...asks.flatMap((it) => it.flags.map((f) => ({ it, key: `${f}|${keyOf(it)}`, text: `#${localTag(f, this.lang)}  ${it.title}` }))),
     ].filter((x) => !keys.includes(x.key));
     if (!fresh.length) return;
     localStorage.setItem("reminded", JSON.stringify({ date: this.today, keys: [...keys, ...fresh.map((x) => x.key)] }));
     // 只有一条时点通知跳过去：标签类去主会话所在 space，到期类去事项关联的 space。
     const one = fresh.length === 1 ? fresh[0] : null;
     // 跳到事项所在的项目 space：联络员和 leader 都在那里。
-    const target = one && findSpace(spaces(), one.it.space ?? one.it.group);
+    const target = one && spaces().find((sp) => slug(sp.name) === one.it.group);
     notify({
       title: one ? this.ui.notice(one.key.startsWith("due|"), one.it.title) : this.ui.noticeCount(fresh.length),
       body: fresh.map((x) => x.text).join("\n"),
@@ -300,12 +317,12 @@ export default class Todo extends View {
       return v_flex().children(Object.keys(ui).map((lang) => {
         this.setLanguage(lang);
         Object.assign(this, this.checkInputs[lang]);
-        this.text = SAMPLE(lang);
+        this.files = new Map(Object.entries(SAMPLE(lang)));
         this.config = { configured: lang === "en", policy: {} };
         this.skillMatches = false;
-        const it = parse(this.text).find((item) => item.flags.includes(tags.acceptance));
+        const it = this.items().find((item) => item.flags.includes(tags.acceptance));
         this.selected = this.rejecting = this.commenting = keyOf(it);
-        this.picking = `${it.line}|${it.nth}`;
+        this.picking = lineKey(it);
         return v_flex().id(`check-${lang}`).children([this.renderPanel(t), renderProjects(this, t), this.renderQuick(t)]);
       }));
     }
@@ -343,8 +360,6 @@ export default class Todo extends View {
     return { min, text: min < 1 ? this.ui.now : min < 60 ? this.ui.minutes(min) : min < 1440 ? this.ui.hours(Math.floor(min / 60)) : this.ui.days(Math.floor(min / 1440)) };
   }
 
-  // 按稳定 key 从最新内容里找事项（按钮回调用它，不用点击那一刻存下的旧行）。
-  byKey(text, key) { return parse(text).find((x) => keyOf(x) === key) ?? null; }
   isRejecting(it) { return this.rejecting === keyOf(it); }
   isCommenting(it) { return this.commenting === keyOf(it); }
   commentField(t) {
@@ -361,10 +376,13 @@ export default class Todo extends View {
     const key = this.commenting;
     const note = this.cmt.value().trim().replace(/\s*\n\s*/g, " ");
     if (!key || !note) return;
-    const it = this.byKey(this.text, key);
+    const it = this.items().find((x) => keyOf(x) === key);
     if (!it) { notify({ title: this.ui.missingItem, body: this.ui.commentLost, level: "warning" }); return; }
     const date = ymd(new Date());
-    this.edit(cx, (s) => { const cur = this.byKey(s, key); return cur ? addComment(s, cur.line, cur.nth, date, note, this.lang) : s; }, (cx) => {
+    this.edit(cx, it.file, (text) => {
+      const cur = parseFile(it.file, text).find((x) => keyOf(x) === key);
+      return cur ? addComment(text, cur.line, cur.nth, date, note, this.lang) : text;
+    }, (cx) => {
       this.cmt.set_value("");
       this.commenting = null;
       this.notifyOwner(cx, it, this.wake.comment(it.title, note, date, `${this.dir}/bin`, it.nth));
@@ -376,12 +394,12 @@ export default class Todo extends View {
     const raw = localStorage.getItem("replies");
     const seen = new Set(JSON.parse(raw ?? "[]"));
     const fresh = items.flatMap((it) => it.thread.filter((x) => x.kind === kinds.reply)
-      .map((x) => ({ it, key: `${it.title}|${x.meta}|${x.text}`, text: x.text }))).filter((x) => !seen.has(x.key));
+      .map((x) => ({ it, key: `${keyOf(it)}|${x.meta}|${x.text}`, text: x.text }))).filter((x) => !seen.has(x.key));
     if (!fresh.length) return;
     localStorage.setItem("replies", JSON.stringify([...seen, ...fresh.map((x) => x.key)].slice(-300)));
     if (raw === null) return;
     const one = fresh.length === 1 ? fresh[0] : null;
-    const target = one && findSpace(spaces(), one.it.space ?? one.it.group);
+    const target = one && spaces().find((sp) => slug(sp.name) === one.it.group);
     notify({
       title: one ? this.ui.replyNotice(one.it.title) : this.ui.replyCount(fresh.length),
       body: fresh.map((x) => this.ui.replyBody(x.it.title, x.text)).join("\n"),
@@ -405,7 +423,7 @@ export default class Todo extends View {
   }
 
   renderPanel(t) {
-    const all = parse(this.text);
+    const all = this.items();
     const open = all.filter((it) => !it.done).length;
     const keep = FILTERS.find(([k]) => k === this.filter)?.[1] ?? (() => true);
     const items = all.filter((it) => keep(it, this.today));
@@ -454,10 +472,10 @@ export default class Todo extends View {
       .child(v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(10)
         .children(this.grouped ? this.groups(t, items, ctx) : items.map((it, i) => this.row(t, it, i, ctx)))
         .when(items.length === 0, (el) => el.child(
-          div().px(8).py(12).text_color(t.dim).child(this.text === null ? this.ui.firstTask : this.ui.empty))));
+          div().px(8).py(12).text_color(t.dim).child(!this.files.size ? this.ui.firstTask : this.ui.empty))));
   }
 
-  // 按 group（顶层事项的 space）分组：当前 space 在最前，其余按 Spaces 列表顺序，找不到的 space 随后，未关联的最后。
+  // 按 group（事项文件名）分组：当前 space 在最前，其余按 Spaces 列表顺序，找不到的 space 随后，未关联的最后。
   groups(t, items, ctx) {
     const rankOf = new Map(ctx.spaces.map((s, i) => [slug(s.name), s.active ? -1 : i]));
     const rank = (k) => (k === null ? Infinity : rankOf.get(k) ?? 1e6);
@@ -466,7 +484,7 @@ export default class Todo extends View {
     const keys = [...byKey.keys()].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
     return keys.flatMap((k) => {
       const rows = byKey.get(k);
-      const sp = k && findSpace(ctx.spaces, k);
+      const sp = k && ctx.spaces.find((sp) => slug(sp.name) === k);
       const open = rows.filter(([it]) => !it.done).length;
       const header = h_flex().id(`g-${k ?? "-"}`).mx(2).mt(8).px(6).py(3).gap(6).items_center().rounded(4).text_size(11.5)
         .child(div().font_semibold().text_color(sp?.active ? t.accent : sp ? t.muted : t.dim).child(k ?? this.ui.noSpace))
@@ -487,12 +505,12 @@ export default class Todo extends View {
   // ▶ 展开的选择区：开新会话 / 发给已有会话继续推进 / 只关联（写 agent:，不发消息）。
   // 已有会话取事项所在 space 里的 agent，没有 space 就取当前 space；原会话排第一。
   picker(t, it, i, ctx) {
-    const space = it.space ?? it.group ?? (currentSpace() && slug(currentSpace().name));
+    const space = it.group ?? (currentSpace() && slug(currentSpace().name));
     const sessions = [...ctx.agents.values()]
       .filter((a) => slug(a.space_name) === space)
       .sort((a, b) => (b.address === it.agent) - (a.address === it.agent));
     const label = (a) => `${a.address} ${a.app ?? ""}${a.address === it.agent ? this.ui.originalSession : ""}`;
-    const machine = findSpace(ctx.spaces, space)?.machine ?? this.localMachine;
+    const machine = ctx.spaces.find((sp) => slug(sp.name) === space)?.machine ?? this.localMachine;
     const available = installedAgents(this.agentCache, machine, this.config?.policy.defaultAgent);
     const line = (title, chips) => h_flex().gap(4).items_center().flex_wrap()
       .child(div().w(42).flex_shrink_0().text_size(11).text_color(t.dim).child(title)).children(chips);
@@ -508,19 +526,19 @@ export default class Todo extends View {
       .when(sessions.length > 0, (el) => el.child(line(this.ui.linkOnly, sessions.map((a) =>
         pick(`ln-${i}-${a.address}`, label(a), this.ui.linkAgent(a.address), (_e, cx) => {
           this.picking = null;
-          this.edit(cx, (s) => setAgent(s, it.line, it.nth, a.address));
+          this.edit(cx, it.file, (s) => setAgent(s, it.line, it.nth, a.address));
         })))));
   }
 
   // 一条事项的公共信息，侧栏行和看板卡片共用。
   info(t, it, ctx) {
     const due = it.due && dueLabel(it.due, this.today, this.lang);
-    const key = `${it.line}|${it.nth}`;
+    const key = lineKey(it);
     const f = {
       key, due,
-      space: it.space ?? it.group,
+      group: it.group,
       dueColor: it.done ? t.dim : due?.level === "overdue" ? t.blocked : due?.level === "today" ? t.working : t.muted,
-      sp: it.space && findSpace(ctx.spaces, it.space),
+      sp: ctx.spaces.find((sp) => slug(sp.name) === it.group),
       ag: it.agent && ctx.agents.get(it.agent),
       agAge: it.agent ? this.age(it.agent) : { text: "", min: 0 },
       busy: this.busy.has(key),
@@ -538,7 +556,7 @@ export default class Todo extends View {
     return div().id(`chk-${i}`).mt(2).w(14).h(14).flex_shrink_0().rounded_full().border_1().cursor_pointer()
       .border_color(it.done ? t.accent : f.due?.level === "overdue" ? t.blocked : t.input)
       .bg(it.done ? t.accent : t.chrome)
-      .on_click((_e, cx) => this.edit(cx, (s) => toggle(s, it.line, it.nth, ymd(new Date()))));
+      .on_click((_e, cx) => this.edit(cx, it.file, (s) => toggle(s, it.line, it.nth, ymd(new Date()))));
   }
 
   toggleOpen(cx, key) { this.open.has(key) ? this.open.delete(key) : this.open.add(key); cx.notify(); }
@@ -591,7 +609,7 @@ export default class Todo extends View {
             .tooltip(this.ui.switchAgent).on_click(() => run("agent.focus", { terminal: it.agent })))))
       .when(showSpace, (el) => el.child(
         // 找得到的 space 可点击跳转；已删除或改名的灰显、不可点。
-        this.chip(t, `sp-${i}`, it.space, f.sp?.active ? t.accent : f.sp ? t.muted : t.dim)
+        this.chip(t, `sp-${i}`, it.group, f.sp?.active ? t.accent : f.sp ? t.muted : t.dim)
           .when(Boolean(f.sp), (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
             .tooltip(this.ui.switchSpace).on_click(() => run("space.select", { id: f.sp.id })))
           .when(!f.sp, (el) => el.tooltip(this.ui.missingSpace))));
@@ -604,7 +622,7 @@ export default class Todo extends View {
         .on_click((_e, cx) => {
           this.picking = f.picking ? null : f.key;
           if (this.picking) {
-            const space = f.space ? findSpace(spaces(), f.space) : currentSpace();
+            const space = f.group ? spaces().find((sp) => slug(sp.name) === f.group) : currentSpace();
             cx.spawn(async (cx) => this.refreshAgents(cx, space?.machine ?? null));
           }
           cx.notify();
@@ -615,7 +633,7 @@ export default class Todo extends View {
   row(t, it, i, ctx) {
     const f = this.info(t, it, ctx);
     // 分组时，和组同一个 space 的标签不重复显示。
-    const chips = this.chips(t, it, i, ctx, f, Boolean(it.space) && !(this.grouped && it.space === it.group));
+    const chips = this.chips(t, it, i, ctx, f, Boolean(it.group) && !this.grouped);
     return h_flex().id(`item-${i}`).gap(8).pl(8 + it.indent * 7).pr(8).py(6).rounded(6).items_start()
       .hover((s) => s.bg(t.hover))
       .child(this.checkbox(t, it, i, f))
@@ -634,7 +652,7 @@ export default class Todo extends View {
       .when(f.canDispatch, (el) => el.child(this.goButton(t, i, f)))
       .child(div().id(`del-${i}`).flex_shrink_0().px(4).text_color(t.dim).cursor_pointer()
         .hover((s) => s.text_color(t.blocked)).tooltip(it.indent === 0 ? this.ui.deleteTree : this.ui.deleteTask)
-        .on_click((_e, cx) => this.edit(cx, (s) => remove(s, it.line, it.nth)))
+        .on_click((_e, cx) => this.edit(cx, it.file, (s) => remove(s, it.line, it.nth)))
         .child("×"));
   }
 }

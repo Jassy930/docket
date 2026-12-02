@@ -25,6 +25,8 @@ const nth = Number(opt("nth") ?? 0);
 const spaceName = opt("space");
 const agent = opt("agent") ?? config.policy.defaultAgent;
 const to = opt("to");
+const fromInbox = argv.includes("--from-inbox");
+if (fromInbox) argv.splice(argv.indexOf("--from-inbox"), 1);
 const line = argv[0];
 if (argv.includes("--prompt")) die(words.promptUsage);
 if (!line) die(words.dispatchUsage);
@@ -33,7 +35,9 @@ const items = loadItems(config);
 let item;
 try {
   let source = spaceName;
-  if (!to && spaceName) {
+  // 面板知道点的是收件箱；CLI 默认优先匹配目标项目里的同名行。
+  if (fromInbox && !to && spaceName) source = "_inbox";
+  else if (!to && spaceName) {
     const matches = items.filter((it) => it.line === line && it.nth === nth);
     if (!matches.some((it) => it.file === projectFile(spaceName)) && matches.some((it) => it.group === null))
       source = "_inbox";

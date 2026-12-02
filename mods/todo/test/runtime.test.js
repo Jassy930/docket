@@ -479,6 +479,67 @@ test("归档位于自定义目录的项目子目录，cleanup dry-run 从相同�
   expect(JSON.parse(result.out)).toMatchObject({ dryRun: true, closed: [], unmatched: ["sample-decoy"] });
 });
 
+async function testPanel(host = {}) {
+  mock.module("gpui-kit", () => ({ View: class {}, div: null }));
+  mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null }));
+  mock.module("herdr", () => ({
+    theme: null, appHome: null, knownAgents: null, readTextFile: null, writeTextFile: null,
+    watchFolder: null, checking: () => false, notify: null, setBadge: null, props: null, closeOverlay: null,
+    focused: null, spaces: null, agents: null, run: null, hc: null,
+    exec: (program, args, { cwd }) => {
+      const r = Bun.spawnSync([program, ...args], { cwd, env });
+      return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+    },
+    ...host,
+  }));
+  const { default: Todo } = await import("../main.js");
+  const panel = new Todo();
+  panel.dir = join(import.meta.dir, "..");
+  return panel;
+}
+
+test("面板重列文件，使用各文件的原文重试写入；从收件箱派发同名行", async () => {
+  sessions();
+  await cache(hostname(), [entry("writer")]);
+  save("config.json", { hubSpace: "inbox" });
+  const dir = join(data, "todo");
+  const optional = async (path) => await Bun.file(path).exists() ? read(path) : null;
+  const writes = [];
+  const panel = await testPanel({
+    readTextFile: optional,
+    writeTextFile: async (path, text, expected) => {
+      writes.push([path, expected]);
+      if (await optional(path) !== expected) throw Error("stale");
+      writeFileSync(path, text);
+    },
+    focused: () => ({ space: "sample-project" }),
+    spaces: () => [{ id: "sample-project", name: "demo" }],
+  });
+  panel.config = JSON.parse(cli("config").out).config;
+  panel.busy = new Set();
+  let pending;
+  const cx = { notify() {}, spawn(fn) { pending = fn(cx); } };
+  await panel.load(cx);
+  panel.edit(cx, "_inbox.md", () => task + "\n  > inbox prompt\n");
+  await pending;
+  expect(writes[0]).toEqual([join(dir, "_inbox.md"), null]);
+  const demo = join(dir, "demo.md");
+  writeFileSync(demo, task + "\n  > project prompt\n");
+  panel.edit(cx, "demo.md", (s) => s + "- [ ] New\n");
+  await pending;
+  expect(writes.slice(1)).toEqual([[demo, task + "\n"], [demo, task + "\n  > project prompt\n"]]);
+  expect(panel.items().filter(it => it.line === task).map(it => it.group)).toEqual([null, "demo"]);
+  const inboxItem = panel.items().find(it => it.group === null);
+  panel.dispatch(cx, inboxItem, { agent: "writer" });
+  await pending;
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("inbox prompt");
+  expect(read(demo)).toBe(task + "\n  > project prompt\n- [ ] New\n" + task + " agent:sample-worker\n  > inbox prompt\n");
+  rmSync(join(dir, "_inbox.md"));
+  writeFileSync(join(dir, "index.md"), "- [ ] Index");
+  await panel.load(cx);
+  expect([...panel.files.keys()]).toEqual(["demo.md", "index.md"]);
+});
+
 test("panel cleanup previews candidates when disabled and closes eligible tabs by default", async () => {
   const worker = { address: "sample-done", state: "live", status: "done", labels: { "todo.managed": "1" } };
   sessions({ workers: [worker] });
@@ -488,20 +549,7 @@ test("panel cleanup previews candidates when disabled and closes eligible tabs b
   writeFileSync(stateFile, JSON.stringify(state));
   writeFileSync(join(data, "todo/demo.md"), "- [x] Finished agent:sample-done done:2001-01-02\n");
 
-  mock.module("gpui-kit", () => ({ View: class {}, div: null }));
-  mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null }));
-  mock.module("herdr", () => ({
-    theme: null, appHome: null, knownAgents: null, readTextFile: null, writeTextFile: null,
-    watchFolder: null, checking: null, notify: null, setBadge: null, props: null, closeOverlay: null,
-    focused: null, spaces: null, agents: null, run: null, hc: null,
-    exec: (program, args, { cwd }) => {
-      const r = Bun.spawnSync([program, ...args], { cwd, env });
-      return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
-    },
-  }));
-  const { default: Todo } = await import("../main.js");
-  const panel = new Todo();
-  panel.dir = join(import.meta.dir, "..");
+  const panel = await testPanel();
   const log = spyOn(console, "log").mockImplementation(() => {});
   try {
     for (const policy of [{ autoCleanup: false }, {}, { autoCleanup: true }]) {

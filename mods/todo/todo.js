@@ -114,7 +114,7 @@ export function reach(edges, i) {
 }
 
 // 稳定 key：选中、悬停、打回都用它，不用整行原文（agent 加了 agent:/done:/标签，行就变了）。
-export const keyOf = (it) => it.id ? `id:${it.id}` : `${it.group ?? ""}|${it.parent ?? ""}|${it.title}`;
+export const keyOf = (it) => it.id ? `id:${it.id}` : `${it.group ?? ""}|${it.parent ?? ""}|${it.title}${it.occurrence ? `|${it.occurrence}` : ""}`;
 
 // 状态优先级：父事项显示自己和未完成子事项里最高的那个（只用于显示，派发、确认仍看事项自己）。
 const RANK = { done: 0, todo: 1, paused: 2, waiting: 3, active: 4, review: 5, blocked: 6 };
@@ -186,9 +186,14 @@ export const slug = (name) => name.trim().replace(/[\s/\\:*?"<>|]+/g, "-");
 export const projectFile = (name) => (name ? slug(name) : "_inbox") + ".md";
 export function parseFile(file, text) {
   const group = file === "_inbox.md" ? null : file.slice(0, -3);
-  return parse(text, group).map((it) => ({ ...it, file }));
+  const seen = new Map();
+  return parse(text, group).map((it) => {
+    const key = keyOf(it);
+    const occurrence = seen.get(key) ?? 0;
+    seen.set(key, occurrence + 1);
+    return { ...it, file, occurrence };
+  });
 }
-export const findSpace = (spaces, token) => spaces.find((s) => slug(s.name) === token) ?? null;
 
 // 第 nth 次出现的这一行在 lines 里的下标，找不到是 -1。
 function locate(lines, line, nth) {

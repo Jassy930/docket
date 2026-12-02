@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, spaces, agents } from "herdr";
 import {
-  parse, slug, findSpace, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf,
+  slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf,
 } from "./todo.js";
 
 // Segment colors follow the same order as the state icons.
@@ -26,8 +26,7 @@ const needsYou = (it, s) => s === "blocked" || s === "review" || it.flags.includ
 const sortRank = (it, s) => (needsYou(it, s) ? 0 : { active: 1, paused: 2, waiting: 3, todo: 4 }[s] ?? 5);
 
 // 整个视图要用的数据，一次算好：own 是每条事项自己的状态（计数、操作用），shown 是显示状态（父事项聚合子事项）。
-export function model(text) {
-  const all = parse(text);
+export function model(all) {
   const live = new Map(agents().map((a) => [a.address, a]));
   const own = all.map((it) => progressState(it, live.get(it.agent)?.status ?? null, unmetDeps(all, it)));
   return { all, live, own, shown: effectiveStates(all, own), graph: depGraph(all), spaces: spaces() };
@@ -60,7 +59,7 @@ function agentMini(v, t, addr, m) {
 }
 
 export function renderProjects(v, t) {
-  const m = model(v.text);
+  const m = model(v.items());
   const groups = new Map();
   m.all.forEach((it, i) => groups.set(it.group, [...(groups.get(it.group) ?? []), i]));
   const rankOf = new Map(m.spaces.map((sp, i) => [slug(sp.name), sp.active ? -1 : i]));
@@ -68,11 +67,11 @@ export function renderProjects(v, t) {
   // 只列有未完成事项的项目。
   const keys = [...groups.keys()].filter((k) => groups.get(k).some((i) => !m.all[i].done))
     .sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
-  const pick = keys.includes(v.projectPick) ? v.projectPick : null;
+  const pick = keys.includes(v.projectPick) ? v.projectPick : undefined;
 
   // 默认选中只做一次：第一条需要你处理的，没有就第一条推进中的。之后选中的事项不见了也不自动换，免得误操作。
-  // 新开 tab 的第一次渲染往往在 todo.md 读完之前，那时不做，等有数据了再做。
-  if (v.selected === undefined && v.text !== null) {
+  // 新开 tab 的第一次渲染往往在 事项读完之前，那时不做，等有数据了再做。
+  if (v.selected === undefined && m.all.length) {
     let j = m.all.findIndex((it, i) => !it.done && needsYou(it, m.own[i]));
     if (j < 0) j = m.all.findIndex((_it, i) => m.own[i] === "active");
     v.selected = j >= 0 ? keyOf(m.all[j]) : null;
@@ -92,7 +91,7 @@ export function renderProjects(v, t) {
       .child(v_flex().id("pp-left").flex_1().min_w(0).h_full().overflow_y_scrollbar().px(10).py(10).gap(14)
         // 鼠标离开整个左表就清掉悬停高亮（单行的“离开”事件在切 tab 时可能收不到，高亮会卡住）。
         .on_hover((hovered, cx) => { if (!hovered && v.hovered) { v.hovered = null; cx.notify(); } })
-        .children(keys.filter((k) => !pick || k === pick).map((k) => projectList(v, t, k, groups.get(k), m, sel, related))))
+        .children(keys.filter((k) => pick === undefined || k === pick).map((k) => projectList(v, t, k, groups.get(k), m, sel, related))))
       .child(v_flex().id("pp-right").w(560).flex_shrink_0().h_full().overflow_y_scrollbar()
         .border_l(1).border_color(t.border).bg(t.surface).p(16).gap(14)
         .children(inspector(v, t, sel, m))));
@@ -112,7 +111,7 @@ function card(v, t, k, idx, m, on) {
   return v_flex().id(`card-${k ?? "-"}`).w(280).px(12).py(8).gap(6).rounded(8).border_1()
     .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.surface).cursor_pointer()
     .hover((s) => s.bg(t.hover)).tooltip(on ? v.ui.allProjects : v.ui.onlyProject)
-    .on_click((_e, cx) => { v.projectPick = on ? null : k; cx.notify(); })
+    .on_click((_e, cx) => { v.projectPick = on ? undefined : k; cx.notify(); })
     .child(h_flex().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().font_semibold().child(k ?? v.ui.noSpace))
       .child(div().text_size(11.5).text_color(t.dim).child(v.ui.completed(counts.done ?? 0, idx.length))))
@@ -122,7 +121,7 @@ function card(v, t, k, idx, m, on) {
 
 // 左表里一个项目：项目名，顶层事项按“需要你 → 推进中 → 停着 → 等待 → 未开始”排，未完成的子事项跟在父事项下面。
 function projectList(v, t, k, idx, m, sel, related) {
-  const sp = k && findSpace(m.spaces, k);
+  const sp = k && m.spaces.find((sp) => slug(sp.name) === k);
   const tops = idx.filter((i) => m.all[i].indent === 0 && !m.all[i].done)
     .sort((a, b) => sortRank(m.all[a], m.shown[a]) - sortRank(m.all[b], m.shown[b]) || a - b);
   const doneTops = idx.filter((i) => m.all[i].indent === 0 && m.all[i].done).length;
@@ -202,7 +201,7 @@ function inspector(v, t, i, m) {
   const ctx = { spaces: m.spaces, agents: m.live };
   const f = { ...v.info(t, it, ctx), expanded: false }; // 详情和 prompt 下面单独整段显示，标签行里的 prompt 开关不用
   const unmet = unmetDeps(m.all, it);
-  const chips = v.chips(t, { ...it, prompt: "" }, i, ctx, f, Boolean(it.space));
+  const chips = v.chips(t, { ...it, prompt: "" }, i, ctx, f, Boolean(it.group));
   const kids = [];
   for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
   const down = m.graph.down[i];
@@ -252,18 +251,23 @@ function inspector(v, t, i, m) {
 
 // 给 checking() 用：`herdr-app check` 不带 view 加载，项目进展视图不会被渲染。
 // 用这份覆盖真实结构的样例（父子、子事项带 id、顶层依赖子事项、多重依赖、三种状态标签、agent、找不到的 id）在 check 时构建一遍。
-export const SAMPLE = (lang) => [
-  "- [ ] Prepare sample album space:demo-library #album",
-  "  First edition.",
-  "  > Sort the images by chapter.",
-  "  - [x] Collect images id:collect done:2030-04-02 agent:demo-a",
-  `  - [ ] Build index id:index agent:demo-b #${localTag(tags.acceptance, lang)}`,
-  "    > " + promptLine(lang, "comment", "2030-04-03", "Order by chapter", "resolved"),
-  "    > " + promptLine(lang, "reply", "2030-04-03", "Index updated", "leader"),
-  "    > " + promptLine(lang, "comment", "2030-04-04", "Add page numbers", "pending"),
-  `  - [ ] Proofread id:proof dep:collect,index #${localTag(tags.approval, lang)}`,
-  "  - [ ] Export dep:proof",
-  `- [ ] Choose cover space:demo-library dep:collect #${localTag(tags.intervention, lang)} @2030-04-10`,
-  "- [ ] Await appendix space:demo-library dep:appendix",
-  "- [x] Create draft space:demo-library done:2030-04-01",
-].join("\n");
+export const SAMPLE = (lang) => ({
+  "demo-library.md": [
+    "- [ ] Prepare sample album #album",
+    "  First edition.",
+    "  > Sort the images by chapter.",
+    "  - [x] Collect images id:library-collect done:2030-04-02 agent:demo-a",
+    `  - [ ] Build index id:library-index agent:demo-b #${localTag(tags.acceptance, lang)}`,
+    "    > " + promptLine(lang, "comment", "2030-04-03", "Order by chapter", "resolved"),
+    "    > " + promptLine(lang, "reply", "2030-04-03", "Index updated", "leader"),
+    "    > " + promptLine(lang, "comment", "2030-04-04", "Add page numbers", "pending"),
+    `  - [ ] Proofread id:library-proof dep:library-collect,library-index #${localTag(tags.approval, lang)}`,
+    "  - [ ] Export dep:library-proof",
+  ].join("\n"),
+  "demo-cover.md": [
+    `- [ ] Choose cover dep:library-collect #${localTag(tags.intervention, lang)} @2030-04-10`,
+    "- [ ] Await appendix dep:library-appendix",
+    "- [x] Create draft done:2030-04-01",
+  ].join("\n"),
+  "_inbox.md": "- [ ] File notes",
+});
