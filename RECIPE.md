@@ -24,7 +24,7 @@ One mod, `mods/todo/`, docks on the right. Its manifest contributes the quick-ad
 
 `main.js` uses Herdr's `spaces`, `agents`, `focused`, `knownAgents`, `appHome`, file reads/writes, folder watching, badges and notifications. It runs `agent.focus`, `space.select`, `tab.select` and `tab.new`. `projects.js` draws the board. `todo.js` parses and edits Markdown. `i18n.js` supplies both protocol vocabularies and UI strings. `agents.js` keeps per-machine launch data. Through `exec` and `hc`, Bun helpers find owners, launch or continue work, handle comments and decisions, archive completed blocks and clean up eligible managed tabs. They call the local `hc` and `herdr-app` CLIs. The mod makes no direct network requests.
 
-The setup helper renders templates for the user's language, task path and mod version and links the result into selected skill directories. Dispatch supplies the worker's prompt. Role sessions get paths to their rendered guides. Config, generated files and tasks live outside the mod. The task file may live in a separate repository.
+The setup helper renders templates for the user's language, task path and mod version and links the result into selected skill directories. If `config.json` sets `policy.notesFile` to an absolute path, the rendered skill and the leader, liaison and hub guides each ask the reader to read that file. Dispatch supplies the worker's prompt. Role sessions get paths to their rendered guides. Config, generated files and tasks live outside the mod. The task file may live in a separate repository.
 
 ## Watch out
 

@@ -60,6 +60,8 @@ Show the user the installed keys and names for their machine. Check the machine 
 
 Ask for the default worker, project leader, optional liaison, hub space name, any per-agent concurrency limits, and a short routing guide. Ask whether to keep each agent's own permission mode (default). Keep `extraArgs` empty unless the user explicitly chooses specific flags. Use installed **keys**, including for limits. Omitted limits are unlimited.
 
+If the user has a personal rules file, set `policy.notesFile` to its absolute path and run `render-skill` again whenever that path changes.
+
 Ask whether the sidebar should automatically close eligible managed tabs at startup and after midnight (default). Set `policy.autoCleanup` to `true` to close them or `false` to log the candidates only. The panel reads this setting on load. Apply later edits with `touch "$MOD/main.js"`. Herdr also closes a space when its last tab closes.
 
 Write the answers to `$DATA/config.json` with your editor, e.g. `"${EDITOR:-vi}" "$DATA/config.json"`. Start from this shape for a new file. Substitute the chosen language, absolute path and keys. For an existing config, edit the agreed fields in place.

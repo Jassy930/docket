@@ -15,6 +15,8 @@ const entry = (key, installed = true) => ({
 let root, data, env;
 const save = (name, value) => writeFileSync(join(data, name), JSON.stringify(value));
 const read = (path) => readFileSync(path, "utf8");
+const readGuides = () => ["SKILL.md", "roles/leader.md", "roles/liaison.md", "roles/hub.md"]
+  .map(name => read(join(data, "skill", name)));
 const cli = (name, ...args) => {
   const r = Bun.spawnSync([process.execPath, join(bin, `${name}.js`), ...args], { cwd: root, env });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
@@ -272,13 +274,11 @@ test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不�
 
 test("setup renders both vocabularies and reports missing, outdated and matching skill versions", () => {
   const status = () => JSON.parse(cli("setup", "status").out);
-  const files = ["SKILL.md", "roles/leader.md", "roles/liaison.md", "roles/hub.md"];
   expect(status()).toMatchObject({ config: { configured: false }, agentCache: null, skill: { matches: false } });
   for (const lang of ["zh", "en"]) {
     save("config.json", { lang, todoFile: "custom tasks.md", hubSpace: "library" });
     expect(cli("setup", "render-skill").code).toBe(0);
-    const rendered = () => files.map(name => read(join(data, "skill", name)));
-    const first = rendered();
+    const first = readGuides();
     const all = first.join("\n");
     expect(all).not.toContain("{{");
     for (const tag of Object.values(protocol[lang].tags)) expect(all).toContain("#" + tag);
@@ -288,12 +288,36 @@ test("setup renders both vocabularies and reports missing, outdated and matching
     expect(first[3]).toContain("library");
     expect(status().skill).toEqual({ modVersion: manifest.version, renderedVersion: manifest.version, matches: true });
     expect(cli("setup", "render-skill").code).toBe(0);
-    expect(rendered()).toEqual(first);
+    expect(readGuides()).toEqual(first);
   }
   const path = join(data, "skill/SKILL.md");
   writeFileSync(path, read(path).replace(`version: "${manifest.version}"`, 'version: "older"'));
   expect(status().skill).toMatchObject({ renderedVersion: "older", matches: false });
   expect(JSON.parse(cli("config").out).skill).toEqual(status().skill);
+});
+
+test.each(["zh", "en"])("render-skill adds a single optional notes reference to each %s guide", (lang) => {
+  const notesFile = join(root, "personal rules.md");
+  const render = (policy) => {
+    save("config.json", { lang, policy });
+    expect(cli("setup", "render-skill").code).toBe(0);
+    return readGuides();
+  };
+  const original = render();
+  const prefix = lang === "zh" ? "同时阅读" : "Also read";
+  for (const guide of original) expect(guide).not.toContain(prefix);
+  const line = lang === "zh" ? `同时阅读 \`${notesFile}\`。` : `Also read \`${notesFile}\`.`;
+  const expected = original.map(guide => `${guide}\n${line}\n`);
+  expect(render({ notesFile })).toEqual(expected);
+  expect(render({ notesFile })).toEqual(expected);
+  expect(render()).toEqual(original);
+});
+
+test("render-skill rejects a relative notes path", () => {
+  save("config.json", { lang: "en", policy: { notesFile: "rules.md" } });
+  const result = cli("setup", "render-skill");
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("policy.notesFile must be an absolute path");
 });
 
 test("link-skill is repeatable and preserves an occupied destination", () => {

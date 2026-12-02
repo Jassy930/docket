@@ -1,12 +1,17 @@
 #!/usr/bin/env bun
 import { existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { protocol, promptLine } from "../i18n.js";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { protocol, promptLine, ui } from "../i18n.js";
 import manifest from "../mod.json";
 import { cacheFile, configFile, localMachine, readAgentCache, readConfig, skillDir, skillStatus } from "./config.js";
 
 function render(config) {
   const { lang } = config;
+  const { notesFile } = config.policy;
+  if (notesFile != null && (typeof notesFile !== "string" || !isAbsolute(notesFile))) {
+    throw Error(ui[lang].notesFileAbsolute);
+  }
+  const notes = notesFile ? `\n${ui[lang].readNotes(notesFile)}\n` : "";
   const { tags, events } = protocol[lang];
   const values = {
     BIN: import.meta.dir.replaceAll("'", "'\\''"),
@@ -28,7 +33,7 @@ function render(config) {
     const result = readFileSync(template, "utf8").replace(/\{\{([\w]+)\}\}/g, (_, key) => {
       if (!Object.hasOwn(values, key)) throw Error(`Unknown placeholder ${key} in ${template}`);
       return values[key];
-    });
+    }) + notes;
     if (existsSync(dest) && readFileSync(dest, "utf8") === result) continue;
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, result);
