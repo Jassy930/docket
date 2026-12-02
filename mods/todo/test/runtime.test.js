@@ -8,7 +8,7 @@ import { protocol } from "../i18n.js";
 import manifest from "../mod.json";
 
 const bin = join(import.meta.dir, "../bin");
-const task = "- [ ] 校对目录 space:demo";
+const task = "- [ ] 校对目录";
 const entry = (key, installed = true) => ({
   key, name: key.toUpperCase(), installed, run: [`sample-${key}`, "--interactive"],
 });
@@ -25,7 +25,7 @@ const cli = (name, ...args) => {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "todo-test-"));
   data = join(root, "配置 文件");
-  mkdirSync(data);
+  mkdirSync(join(data, "todo"), { recursive: true });
   env = { ...process.env, HOME: root, LANG: "zh_CN.UTF-8", HERDR_TODO_HOME: data, ALMA_HERDR_SHARED_DIR: join(root, "sleep"), PATH: `${root}:${process.env.PATH}` };
   // 这些命令只读写临时目录里的模拟会话。
   const stub = `#!/usr/bin/env bun
@@ -56,7 +56,7 @@ if (!result) process.exit(3);
 console.log(JSON.stringify(result));
 `;
   for (const name of ["hc", "herdr-app"]) writeFileSync(join(root, name), stub, { mode: 0o755 });
-  writeFileSync(join(data, "todo.md"), task + "\n");
+  writeFileSync(join(data, "todo/demo.md"), task + "\n");
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -79,24 +79,80 @@ async function cache(machine, entries) {
     (p, text) => Bun.write(p, text));
 }
 
-test("缺少配置时数据随 HOME 或 HERDR_TODO_HOME 走，局部配置补齐嵌套默认值", () => {
-  delete env.HERDR_TODO_HOME;
+test("缺少配置时数据随 HERDR_TODO_HOME 走，局部配置补齐嵌套默认值", () => {
   let result = JSON.parse(cli("config").out);
-  expect(result.config.todoFile).toBe(join(root, ".config/herdr-todo/todo.md"));
-  expect(result.cacheFile).toBe(join(root, ".config/herdr-todo/agents.json"));
+  expect(result.config.todoDir).toBe(join(data, "todo"));
+  expect(result.cacheFile).toBe(join(data, "agents.json"));
   expect(result.config).toMatchObject({
     version: 1, lang: "zh", hubSpace: "todo-hub", configured: false,
     policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", autoCleanup: true },
     agents: { claude: { extraArgs: [], taskArg: null }, antigravity: { extraArgs: [], taskArg: ["-i"] } },
   });
-  env.HERDR_TODO_HOME = data;
-  save("config.json", { agents: { claude: { extraArgs: ["--plain"] } }, todoFile: "~/示例/board.md", policy: { guide: "校对目录" } });
+  expect(result.files).toEqual(["demo.md"]);
+  save("config.json", { agents: { claude: { extraArgs: ["--plain"] } }, todoDir: "~/示例/tasks", policy: { guide: "校对目录" } });
   result = JSON.parse(cli("config").out);
-  expect(result.config.todoFile).toBe(join(root, "示例/board.md"));
+  expect(result.config.todoDir).toBe(join(root, "示例/tasks"));
   expect(result.config.agents.claude.app).toBe("claude-code");
   expect(result.config.policy.defaultAgent).toBe("claude");
   expect(result.config.policy.guide).toBe("校对目录");
   expect(result.cacheFile).toBe(join(data, "agents.json"));
+});
+
+test("旧的单文件配置明确提示迁移", () => {
+  save("config.json", { todoFile: "old.md", todoDir: "new" });
+  const result = cli("config");
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("0.2.0 起改用 todoDir");
+});
+
+test("三个项目文件：同名行定位、整块移动、跨项目依赖与收件箱派发", async () => {
+  sessions();
+  await cache(hostname(), [entry("writer")]);
+  save("config.json", { hubSpace: "inbox", policy: { defaultAgent: "writer" } });
+  const dir = join(data, "todo");
+  const demo = join(dir, "demo.md"), other = join(dir, "other.md"), inbox = join(dir, "_inbox.md");
+  const decision = "- [ ] 封面 #介入";
+  const child = "  - [ ] 图片";
+  const block = task + "\n  详情\n  > 指令\n\n" + child;
+  const pending = "- [ ] 上架 dep:demo-cover";
+  writeFileSync(demo, [decision, task, ""].join("\n"));
+  writeFileSync(other, [decision, "- [ ] 封底 id:demo-cover", ""].join("\n"));
+  writeFileSync(inbox, [block, pending, ""].join("\n"));
+
+  const run = (cmd, ...args) => {
+    const result = cli(cmd, ...args);
+    expect(result.code, result.err).toBe(0);
+    return result.out;
+  };
+  expect(JSON.parse(run("setup", "status")).fileCount).toBe(3);
+  expect(cli("decide", "answer", decision, "蓝色").err).toContain("--space");
+  expect(run("decide", "list", "--space", "other")).toContain("--space other");
+  run("decide", "answer", decision, "--space", "other", "蓝色");
+  expect(read(demo)).toContain(decision);
+  expect(read(other)).toContain("蓝色");
+  run("item", "comment", task, "--space", "_inbox", "补图");
+  expect(run("comment", "list", "--space", "_inbox")).toContain("--space _inbox");
+  run("comment", "done", task, "--space", "_inbox", "已补");
+  expect(read(demo)).not.toContain("补图");
+  expect(cli("item", "move", child, "--to", "demo").err).toContain("只能移动顶层");
+  const movedBlock = read(inbox).split(pending)[0];
+  expect(JSON.parse(run("item", "move", task, "--space", "_inbox", "--to", "demo")))
+    .toEqual({ file: "demo.md", line: task, nth: 1 });
+  expect(read(demo)).toBe([decision, task, movedBlock].join("\n"));
+  expect(read(inbox)).toBe(pending + "\n");
+  expect(cli("dispatch", pending, "--space", "demo").code).toBe(5);
+  expect(read(inbox)).toBe(pending + "\n");
+  expect(cli("dispatch", pending, "--space", "demo", "--to", "sample-hub").code).toBe(1);
+  expect(cli("dispatch", decision, "--space", "other").err).toContain("demo");
+  writeFileSync(other, "- [x] 封底 id:demo-cover done:2001-01-02\n- [x] 旧草稿 done:2001-01-02 agent:sample-hub\n");
+  run("archive");
+  expect(read(other)).toContain("id:demo-cover");
+  expect(read(join(dir, "archive/other/2001-01.md"))).toContain("旧草稿");
+  expect(JSON.parse(run("cleanup", "--dry-run")).unmatched).toEqual(["sample-decoy"]);
+  expect(JSON.parse(run("dispatch", pending, "--space", "demo"))).toMatchObject({ wrote: true, space: "demo" });
+  expect(read(inbox)).toBe("");
+  expect(read(demo)).toEndWith(pending + " agent:sample-worker\n");
+  expect(JSON.parse(read(join(root, "launch.json"))).space).toBe("sample-project");
 });
 
 test("刷新保留各机器的启动命令，菜单仅列已安装并把默认项放首位", async () => {
@@ -142,10 +198,10 @@ test("dispatch 使用目标机器缓存和两种任务参数形式，按配置�
   expect(launched.task).toContain(`在派发主机 ${hostname()} 上`);
   expect(launched.task).toContain("--owner demo --send");
   expect(launched.task).not.toContain("hc send");
-  expect(read(join(data, "todo.md"))).toContain("agent:sample-worker");
+  expect(read(join(data, "todo/demo.md"))).toContain("agent:sample-worker");
 
   rmSync(join(root, "launch.json"));
-  writeFileSync(join(data, "todo.md"), task + "\n");
+  writeFileSync(join(data, "todo/demo.md"), task + "\n");
   save("config.json", { ...config, agents: { writer: { extraArgs: ["--plain"], taskArg: ["--message"] } } });
   expect(cli("dispatch", task, "--agent", "writer").code).toBe(0);
   const inline = JSON.parse(read(join(root, "launch.json")));
@@ -167,14 +223,14 @@ test("并发上限按 hc 的 live 状态和 app 计数，续推已有会话不�
   sessions({ workers: [{ ...worker, state: "finished" }] });
   expect(cli("dispatch", task, "--agent", "writer").code).toBe(0);
   rmSync(join(data, "agents.json"));
-  writeFileSync(join(data, "todo.md"), task + "\n");
+  writeFileSync(join(data, "todo/demo.md"), task + "\n");
   expect(cli("dispatch", task, "--to", "sample-hub").code).toBe(0);
 });
 
 test("联络员默认关闭，启用后按自己的 agent 配置和缓存启动", async () => {
   expect(cli("decide", "start-liaison", "demo").err).toContain("未配置联络员");
   const pending = task + " #介入";
-  writeFileSync(join(data, "todo.md"), pending + "\n");
+  writeFileSync(join(data, "todo/demo.md"), pending + "\n");
   expect(cli("decide", "ask", pending).out).toContain("面板会提醒用户");
   sessions();
   save("config.json", { policy: { liaisonAgent: "reader" } });
@@ -217,7 +273,7 @@ test("旧联络员标签跳过 shell，允许接替，blocked 时保留在任并
   state.spaces[0].tabs.push({ terminals: inProject });
   writeFileSync(stateFile, JSON.stringify(state));
   const pending = task + " #介入";
-  writeFileSync(join(data, "todo.md"), pending);
+  writeFileSync(join(data, "todo/demo.md"), pending);
   expect(cli("decide", "ask", pending).err).toContain("start-liaison");
   expect(cli("decide", "start-liaison", "demo").code).toBe(0);
 
@@ -254,7 +310,7 @@ test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不�
   writeFileSync(stateFile, JSON.stringify(state));
   expect(cli("lead", "--owner", "demo", "--send", "稍后汇报").code).toBe(4);
   expect(await Bun.file(join(root, "sent.jsonl")).exists()).toBe(false);
-  writeFileSync(join(data, "todo.md"), task);
+  writeFileSync(join(data, "todo/demo.md"), task);
   const blocked = cli("dispatch", task);
   expect(JSON.parse(blocked.out).reportTo).toBe(lead.address);
   expect(blocked.err).toContain("blocked");
@@ -268,7 +324,7 @@ test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不�
   Object.assign(state.terminals.find(t => t.address === "sample-hub"), shell);
   writeFileSync(stateFile, JSON.stringify(state));
   expect(cli("lead", "--owner", "demo", "--send", "再报").err).toContain("未在岗");
-  writeFileSync(join(data, "todo.md"), task);
+  writeFileSync(join(data, "todo/demo.md"), task);
   expect(cli("dispatch", task, "--to", lead.address).code).toBe(1);
   const dispatch = cli("dispatch", task);
   expect(JSON.parse(dispatch.out).reportTo).toBeNull();
@@ -350,14 +406,14 @@ test("setup renders both vocabularies and reports missing, outdated and matching
   const status = () => JSON.parse(cli("setup", "status").out);
   expect(status()).toMatchObject({ config: { configured: false }, agentCache: null, skill: { matches: false } });
   for (const lang of ["zh", "en"]) {
-    save("config.json", { lang, todoFile: "custom tasks.md", hubSpace: "library" });
+    save("config.json", { lang, todoDir: "custom tasks", hubSpace: "library" });
     expect(cli("setup", "render-skill").code).toBe(0);
     const first = readGuides();
     const all = first.join("\n");
     expect(all).not.toContain("{{");
     for (const tag of Object.values(protocol[lang].tags)) expect(all).toContain("#" + tag);
     for (const event of Object.values(protocol[lang].events)) expect(all).toContain(event);
-    expect(all).toContain(join(data, "custom tasks.md"));
+    expect(all).toContain(join(data, "custom tasks"));
     expect(first[1]).toContain(join(bin, "dispatch.js"));
     expect(first[3]).toContain("library");
     expect(status().skill).toEqual({ modVersion: manifest.version, renderedVersion: manifest.version, matches: true });
@@ -409,14 +465,14 @@ test("link-skill is repeatable and preserves an occupied destination", () => {
   expect(read(link)).toBe("keep");
 });
 
-test("归档位于自定义事项文件旁，cleanup dry-run 从相同位置读取", () => {
+test("归档位于自定义目录的项目子目录，cleanup dry-run 从相同位置读取", () => {
   const folder = join(root, "示例项目");
   mkdirSync(folder);
-  save("config.json", { todoFile: "~/示例项目/list.md" });
+  save("config.json", { todoDir: "~/示例项目" });
   writeFileSync(join(folder, "list.md"), "- [x] 示例归档 done:2001-01-02 agent:sample-hub\n");
   expect(cli("archive").code).toBe(0);
-  expect(read(join(folder, "archive/2001-01.md"))).toContain("示例归档");
-  expect(read(join(data, "todo.md"))).toBe(task + "\n");
+  expect(read(join(folder, "archive/list/2001-01.md"))).toContain("示例归档");
+  expect(read(join(data, "todo/demo.md"))).toBe(task + "\n");
   sessions();
   const result = cli("cleanup", "--dry-run");
   expect(result.code).toBe(0);
@@ -430,7 +486,7 @@ test("panel cleanup previews candidates when disabled and closes eligible tabs b
   const state = JSON.parse(read(stateFile));
   state.spaces[0].tabs.push({ id: "finished-tab", terminals: [{ terminal: worker.address }] });
   writeFileSync(stateFile, JSON.stringify(state));
-  writeFileSync(join(data, "todo.md"), "- [x] Finished agent:sample-done done:2001-01-02\n");
+  writeFileSync(join(data, "todo/demo.md"), "- [x] Finished agent:sample-done done:2001-01-02\n");
 
   mock.module("gpui-kit", () => ({ View: class {}, div: null }));
   mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null }));
@@ -511,7 +567,7 @@ for (const lang of ["en", "zh"]) {
     expect(leaderGuide).toBe(join(data, "skill/roles/leader.md"));
     for (const [script, command, tag, event, ...notes] of cases) {
       const line = task + (tag ? " #" + tag : "");
-      writeFileSync(join(data, "todo.md"), line + "\n");
+      writeFileSync(join(data, "todo/demo.md"), line + "\n");
       expect(cli(script, command, line, ...notes).code).toBe(0);
       const { to, message } = JSON.parse(read(join(root, "sent.jsonl")).trimEnd().split("\n").at(-1));
       expect(to).toBe(event === "ask" ? liaison.address : "sample-hub");
@@ -531,7 +587,7 @@ for (const lang of ["en", "zh"]) {
 test("English CLI events write readable threads and wake the owner in English", () => {
   sessions();
   save("config.json", { lang: "en", hubSpace: "inbox" });
-  const path = join(data, "todo.md");
+  const path = join(data, "todo/demo.md");
   const saveTask = (line) => writeFileSync(path, line + "\n");
   const run = (name, ...args) => {
     const result = cli(name, ...args);

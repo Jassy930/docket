@@ -1,4 +1,4 @@
-// todo.md 的纯文本处理，不依赖 herdr；面板（main.js）和派发脚本（bin/dispatch.js）共用，bun test 覆盖。
+// 事项文件的纯文本处理，不依赖 herdr；面板（main.js）和派发脚本（bin/dispatch.js）共用，bun test 覆盖。
 // 非事项行（标题、空行、备注）原样保留。
 
 import { protocol, tags, kinds, roles, localTag, threadEntry, promptLine, ui } from "./i18n.js";
@@ -7,7 +7,6 @@ export { threadEntry } from "./i18n.js";
 const ITEM = /^(\s*)- \[([ xX])\] (.*)$/;
 const DUE = /(?:^|\s)@(\d{4}-\d{2}-\d{2})(?=\s|$)/;
 export const dueDate = line => DUE.exec(line)?.[1] ?? null;
-const SPACE = /(?:^|\s)space:(\S+)/;
 const AGENT = /(?:^|\s)agent:(\S+)/;
 const DONE = /(?:^|\s)done:(\d{4}-\d{2}-\d{2})(?=\s|$)/; // 完成日期，归档按它算
 // 依赖：被依赖的事项带 id:<短名>，依赖它的事项写 dep:<短名>[,<短名>]。id 全局唯一，可以跨项目。
@@ -19,15 +18,14 @@ export const FLAGS = [tags.approval, tags.intervention, tags.acceptance];
 const TAG = /(^|\s)#(?!\d+(?=\s|$))([^\s#]+)(?=\s|$)/g;
 
 // 每个事项：line 原文；nth 是同样内容的行里它排第几（0 起），改写时据此精确定位；
-// indent 是行首空白长度（子事项缩进在父事项下）；title 去掉了日期、space、agent 和状态标签；
-// group 是所属顶层事项的 space（按 space 分组时子事项跟着父事项走），没有就是 null；
+// indent 是行首空白长度（子事项缩进在父事项下）；title 去掉了日期、agent 和状态标签；
+// group 由文件名决定，收件箱用 null；
 // detail 是紧跟在事项下面、缩进更深的非事项行（Markdown 列表项的续行），去掉缩进后用换行连起来，没有就是 ""；
 // 其中以 ">" 开头的行（引用行）是给 agent 的 prompt，单独放进 prompt（去掉 "> "），不算进 detail。
 // detail 给人看，prompt 给 agent：派发时有 prompt 就发“标题 + prompt”，没有才发“标题 + 详情”。
-export function parse(text) {
+export function parse(text, group = null) {
   const seen = new Map();
   const items = [];
-  let group = null;
   let last = null; // 还在收详情的事项；遇到空行或缩进不够深的行就停
   const stack = []; // 祖先链，用来算 parent（最近的缩进更浅的事项标题）
   for (const line of (text ?? "").split("\n")) {
@@ -49,9 +47,8 @@ export function parse(text) {
     const nth = seen.get(line) ?? 0;
     seen.set(line, nth + 1);
     const body = m[3];
-    if (m[1].length === 0) group = SPACE.exec(body)?.[1] ?? null;
     const labels = [...body.matchAll(TAG)].map((x) => localTag(x[2], "zh"));
-    const title = body.replace(DUE, "").replace(SPACE, "").replace(AGENT, "").replace(DONE, "")
+    const title = body.replace(DUE, "").replace(AGENT, "").replace(DONE, "")
       .replace(ID, "").replace(DEP, "").replace(TAG, "$1");
     while (stack.length && stack.at(-1).indent >= m[1].length) stack.pop();
     last = {
@@ -67,7 +64,6 @@ export function parse(text) {
       doneAt: DONE.exec(body)?.[1] ?? null,
       id: ID.exec(body)?.[1] ?? null,
       deps: [...body.matchAll(DEP)].flatMap((x) => x[1].split(",")).filter(Boolean),
-      space: SPACE.exec(body)?.[1] ?? null,
       agent: AGENT.exec(body)?.[1] ?? null,
       flags: FLAGS.filter((f) => labels.includes(f)),
       tags: labels.filter((tag) => !FLAGS.includes(tag)),
@@ -186,13 +182,13 @@ export function dueLabel(due, today, lang = "zh") {
   return { text: days === 1 ? ui[lang].tomorrow : due.slice(5), level: null };
 }
 
-// space 名字里可能有空格，写进 space: 时换成 "-"；查找时两边用同一规则比较。
-export const slug = (name) => name.trim().replace(/\s+/g, "-");
+export const slug = (name) => name.trim().replace(/[\s/\\:*?"<>|]+/g, "-");
+export const projectFile = (name) => (name ? slug(name) : "_inbox") + ".md";
+export function parseFile(file, text) {
+  const group = file === "_inbox.md" ? null : file.slice(0, -3);
+  return parse(text, group).map((it) => ({ ...it, file }));
+}
 export const findSpace = (spaces, token) => spaces.find((s) => slug(s.name) === token) ?? null;
-
-// 新增时默认关联当前 space；已经手写了 space: 就不动。
-export const withSpace = (title, name) =>
-  !name || SPACE.test(title) ? title : `${title} space:${slug(name)}`;
 
 // 第 nth 次出现的这一行在 lines 里的下标，找不到是 -1。
 function locate(lines, line, nth) {
@@ -235,17 +231,16 @@ export function addPromptLine(text, line, nth, note) {
 // 归档：已完成的顶层事项（连同子事项、详情、prompt），完成超过 days 天就移出。
 // 没有 done: 的已完成事项（agent 直接改文件勾掉的）先补记今天，从今天起算。
 // 返回 { text: 留下的内容, moved: { "年-月": "移走的行\n..." } }。
-export function archive(text, today, days = 3) {
+export const neededIds = (items) => new Set(items.filter((it) => !it.done).flatMap((it) => it.deps));
+
+export function archive(text, today, days = 3, needed = neededIds(parse(text))) {
   const lines = (text ?? "").split("\n");
-  // 还有未完成事项依赖的，先不归档，否则依赖会断。
-  const needed = new Set(parse(text).filter((it) => !it.done).flatMap((it) => it.deps));
   const keep = [];
   const moved = {};
   for (let i = 0; i < lines.length; i++) {
     const m = /^- \[[xX]\] /.exec(lines[i]);
     if (!m) { keep.push(lines[i]); continue; }
-    let end = i + 1;
-    while (end < lines.length && lines[end].trim() !== "" && /^\s+/.test(lines[end])) end++;
+    const end = blockEnd(lines, i);
     const block = lines.slice(i, end);
     const at = DONE.exec(block[0])?.[1];
     if (!at) block[0] += ` done:${today}`;
@@ -260,17 +255,28 @@ export function archive(text, today, days = 3) {
   return { text: keep.join("\n"), moved };
 }
 
-// 删除事项，连同缩进在它下面的子事项（直到空行或缩进不更深的行）。
-export function remove(text, line, nth = 0) {
+// 空行可以隔开同一棵树里的子事项；块末尾的空行留给下一块。
+function blockEnd(lines, i) {
+  const depth = (line) => /^\s*/.exec(line)[0].length;
+  const indent = depth(lines[i]);
+  let end = i + 1;
+  for (let j = end; j < lines.length; j++) {
+    if (!lines[j].trim()) continue;
+    if (depth(lines[j]) <= indent) break;
+    end = j + 1;
+  }
+  return end;
+}
+
+export function cutItem(text, line, nth = 0) {
   const lines = (text ?? "").split("\n");
   const i = locate(lines, line, nth);
-  if (i < 0) return text;
-  const depth = (l) => /^\s*/.exec(l)[0].length;
-  let end = i + 1;
-  while (end < lines.length && lines[end].trim() !== "" && depth(lines[end]) > depth(line)) end++;
-  lines.splice(i, end - i);
-  return lines.join("\n");
+  if (i < 0) return null;
+  const block = lines.splice(i, blockEnd(lines, i) - i).join("\n");
+  return { block, rest: lines.join("\n") };
 }
+
+export const remove = (text, line, nth = 0) => cutItem(text, line, nth)?.rest ?? text;
 
 // 连同标签前面的空白一起去掉；标签总在 "- [ ]" 之后，不会碰到行首缩进。
 const withoutFlag = (line, flag) => line.replace(TAG, (match, space, word) =>

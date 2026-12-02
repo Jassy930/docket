@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFi
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { protocol, promptLine, ui } from "../i18n.js";
 import manifest from "../mod.json";
-import { cacheFile, configFile, localMachine, readAgentCache, readConfig, skillDir, skillStatus } from "./config.js";
+import { cacheFile, configFile, listFiles, localMachine, readAgentCache, readConfig, skillDir, skillStatus } from "./config.js";
 
 function render(config) {
   const { lang } = config;
@@ -15,7 +15,7 @@ function render(config) {
   const { tags, events } = protocol[lang];
   const values = {
     BIN: import.meta.dir.replaceAll("'", "'\\''"),
-    TODO_FILE: config.todoFile, CONFIG: configFile, SKILL_DIR: skillDir, HUB_SPACE: config.hubSpace,
+    TODO_DIR: config.todoDir, CONFIG: configFile, SKILL_DIR: skillDir, HUB_SPACE: config.hubSpace,
     VERSION: manifest.version,
     ...Object.fromEntries(Object.entries(tags).map(([k, v]) => [`TAG_${k}`, "#" + v])),
     ...Object.fromEntries(Object.entries(events).map(([k, v]) => [`EVENT_${k}`, v])),
@@ -69,7 +69,7 @@ try {
   } else if (cmd === "status" && !args.length) {
     const config = readConfig();
     const agentCache = existsSync(cacheFile) ? readAgentCache(config.lang) : null;
-    console.log(JSON.stringify({ configFile, config, localMachine, cacheFile, agentCache, skillDir, skill: skillStatus() }, null, 2));
+    console.log(JSON.stringify({ configFile, config, fileCount: listFiles(config).length, localMachine, cacheFile, agentCache, skillDir, skill: skillStatus() }, null, 2));
   } else throw Error("Usage: bun bin/setup.js render-skill | link-skill <directory> | status");
 } catch (err) {
   console.error(err.message);

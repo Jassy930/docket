@@ -1,20 +1,21 @@
 import { expect, test } from "bun:test";
 import { selectItem, checkAction } from "../bin/item.js";
-import { parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, findSpace, withSpace, unflag, setAgent } from "../todo.js";
+import { parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent } from "../todo.js";
 
 const doc = "# 待办\n- [ ] 甲 @2030-11-26\n\n  - [x] 乙\n备注\n";
 
-test("item 按标题唯一匹配，按所在或继承的 space 缩小范围；重名列整行和 nth", () => {
+test("按文件筛选标题，整行相同须在项目内用 nth 定位", () => {
   const line = "  - [ ] 导出报表 #待验收";
-  const items = parse(["- [ ] 一期 space:项目-A", line, "- [ ] 二期 space:B", line,
-    "  - [x] 导出日志 space:C", "    > 用户评论（11-26，待处理）：检查日期"].join("\n"));
+  const items = [...parseFile("项目-A.md", "- [ ] 一期\n" + line),
+    ...parseFile("B.md", ["- [ ] 二期", line, line, "  - [x] 导出日志", "    > 检查日期"].join("\n"))];
   expect(selectItem(items, { title: "报表", space: "项目 A" })).toBe(items[1]);
-  expect(selectItem(items, { title: "日志", space: "C" })).toBe(items[4]);
-  expect(() => selectItem(items, { title: "日志", space: "B" })).toThrow("找不到");
+  expect(selectItem(items, { title: "日志", space: "B" })).toBe(items[5]);
   expect(() => selectItem(items, { title: "检查日期" })).toThrow("找不到");
   expect(() => selectItem(items, { title: "待验收" })).toThrow("找不到");
-  expect(() => selectItem(items, { title: "报表" })).toThrow(`${line}　--nth 0\n${line}　--nth 1`);
-  expect(selectItem(items, { line, nth: 1 })).toBe(items[3]);
+  expect(() => selectItem(items, { title: "报表" })).toThrow("--nth 1　--space B");
+  expect(() => selectItem(items, { line })).toThrow("--space");
+  expect(selectItem(items, { line, nth: 0, space: "B" })).toBe(items[3]);
+  expect(selectItem(items, { line, nth: 1 })).toBe(items[4]);
   expect(() => selectItem(items, { line, nth: 2 })).toThrow("找不到");
 });
 
@@ -32,7 +33,7 @@ test("item 只允许通过或打回未完成的待验收事项，确认要求待
 });
 
 test("parse 只取事项行", () => {
-  const base = { nth: 0, space: null, agent: null, flags: [], group: null, detail: "", prompt: "", tags: [], doneAt: null, parent: null, id: null, deps: [], thread: [], comments: [] };
+  const base = { nth: 0, agent: null, flags: [], group: null, detail: "", prompt: "", tags: [], doneAt: null, parent: null, id: null, deps: [], thread: [], comments: [] };
   expect(parse(doc)).toEqual([
     { ...base, line: "- [ ] 甲 @2030-11-26", indent: 0, done: false, title: "甲", due: "2030-11-26" },
     { ...base, line: "  - [x] 乙", indent: 2, done: true, title: "乙", due: null, parent: "甲" },
@@ -77,16 +78,9 @@ test("ymd / isDue / dueLabel", () => {
   expect(dueLabel("2031-01-01", "2030-12-31").text).toBe("明天");
 });
 
-test("space:：解析、按 slug 查找、新增时默认带上", () => {
-  const [a] = parse("- [ ] 修 bug space:sample-project @2030-11-26 #x");
-  expect([a.title, a.space, a.due, a.tags]).toEqual(["修 bug", "sample-project", "2030-11-26", ["x"]]);
-  const spaces = [{ id: "s1", name: "sample-project" }, { id: "s2", name: "my work" }];
-  expect(findSpace(spaces, "my-work").id).toBe("s2");
-  expect(findSpace(spaces, "gone")).toBe(null);
-  expect(withSpace("买菜", "my work")).toBe("买菜 space:my-work");
-  expect(withSpace("买菜 space:x", "my work")).toBe("买菜 space:x");
-  expect(withSpace("买菜", null)).toBe("买菜");
-  expect(parse("- [ ] " + withSpace("买菜", "my work"))[0].space).toBe("my-work");
+test("项目文件名统一替换空白与文件名分隔符，保留中文", () => {
+  expect(slug('  图 库/\\:*?"<>| 样例  ')).toBe("图-库-样例");
+  expect(parseFile("_inbox.md", "- [ ] 草稿")[0].group).toBeNull();
 });
 
 test("同内容的行按 nth 定位", () => {
@@ -98,27 +92,25 @@ test("同内容的行按 nth 定位", () => {
 });
 
 test("agent:、状态标签：解析、去标签、写 agent", () => {
-  const line = "  - [ ] 选择封面 #待确认 #x space:sample-cover agent:demo-worker @2030-11-30";
-  const [it] = parse(line);
-  expect([it.title, it.agent, it.space, it.due, it.flags, it.indent])
+  const line = "  - [ ] 选择封面 #待确认 #x agent:demo-worker @2030-11-30";
+  const [it] = parse(line, "sample-cover");
+  expect([it.title, it.agent, it.group, it.due, it.flags, it.indent])
     .toEqual(["选择封面", "demo-worker", "sample-cover", "2030-11-30", ["待确认"], 2]);
   expect(it.tags).toEqual(["x"]);
-  expect(unflag(line, line, 0, "待确认")).toBe("  - [ ] 选择封面 #x space:sample-cover agent:demo-worker @2030-11-30");
+  expect(unflag(line, line, 0, "待确认")).toBe("  - [ ] 选择封面 #x agent:demo-worker @2030-11-30");
   expect(unflag("- [ ] a #介入", "- [ ] a #介入", 0, "介入")).toBe("- [ ] a");
   expect(parse("- [ ] a #介入x")[0].flags).toEqual([]); // 只认完整标签
   expect(setAgent("- [ ] a", "- [ ] a", 0, "demo-next")).toBe("- [ ] a agent:demo-next");
   expect(setAgent("- [ ] a agent:demo-next #x", "- [ ] a agent:demo-next #x", 0, "demo-last")).toBe("- [ ] a agent:demo-last #x");
 });
 
-test("group：子事项跟着顶层事项的 space", () => {
-  const t = "# x\n- [ ] A space:s1\n  - [ ] A1\n  - [ ] A2 space:s2\n\n- [ ] B\n  - [ ] B1 space:s1\n";
-  expect(parse(t).map((it) => [it.title, it.group])).toEqual([
-    ["A", "s1"], ["A1", "s1"], ["A2", "s1"], ["B", null], ["B1", null],
-  ]);
+test("文件内的顶层事项和子事项共享 group", () => {
+  const t = "# x\n- [ ] A\n  - [ ] A1\n\n- [ ] B\n  - [ ] B1\n";
+  expect(parse(t, "demo").map((it) => it.group)).toEqual(Array(4).fill("demo"));
 });
 
 test("detail：事项下缩进更深的非事项行；子事项不算；删除时一起删", () => {
-  const t = "# x\n- [ ] 父 space:s\n  第一行详情\n    第二行详情\n  - [ ] 子\n    子的详情\n  父的？不，子之后的续行归子\n不缩进的备注\n- [ ] 无详情\n\n  空行后的缩进不算\n";
+  const t = "# x\n- [ ] 父\n  第一行详情\n    第二行详情\n  - [ ] 子\n    子的详情\n  父的？不，子之后的续行归子\n不缩进的备注\n- [ ] 无详情\n\n  空行后的缩进不算\n";
   expect(parse(t).map((it) => [it.title, it.detail])).toEqual([
     ["父", "第一行详情\n第二行详情"],
     ["子", "子的详情"],
@@ -130,12 +122,12 @@ test("detail：事项下缩进更深的非事项行；子事项不算；删除�
 });
 
 test("prompt：事项下缩进的 > 行；和详情分开；删除时一起删", () => {
-  const t = "- [ ] 校对 #7 space:sample-index\n  等目录排好再校对。\n  > 目标：校对三章。\n  >范围：只读。\n  补充说明\n- [ ] 下一条\n";
+  const t = "- [ ] 校对 #7\n  等目录排好再校对。\n  > 目标：校对三章。\n  >范围：只读。\n  补充说明\n- [ ] 下一条\n";
   const [a, b] = parse(t);
   expect([a.detail, a.prompt]).toEqual(["等目录排好再校对。\n补充说明", "目标：校对三章。\n范围：只读。"]);
   expect(b.prompt).toBe("");
   expect(parse("> 顶格引用不算\n- [ ] x\n> 也不算\n")[0].prompt).toBe("");
-  expect(remove(t, "- [ ] 校对 #7 space:sample-index")).toBe("- [ ] 下一条\n");
+  expect(remove(t, "- [ ] 校对 #7")).toBe("- [ ] 下一条\n");
 });
 
 test("toggle 记完成日期；archive 按完成日期移走顶层已完成块", () => {
@@ -170,7 +162,7 @@ test("parent、依赖、子事项进度、推进状态", () => {
   expect(subProgress(items, 0)).toEqual({ done: 1, total: 3 });
   expect(subProgress(items, 4)).toEqual({ done: 0, total: 0 });
 
-  const t = "- [x] 方案 id:plan\n- [ ] 实现 id:impl dep:plan space:x\n- [ ] 上线 dep:impl,plan\n- [ ] 写错 dep:nope\n";
+  const t = "- [x] 方案 id:plan\n- [ ] 实现 id:impl dep:plan\n- [ ] 上线 dep:impl,plan\n- [ ] 写错 dep:nope\n";
   const all = parse(t);
   expect(all[1]).toMatchObject({ title: "实现", id: "impl", deps: ["plan"] });
   expect(all[2].deps).toEqual(["impl", "plan"]);
@@ -206,7 +198,7 @@ test("勾掉时去掉 #待验收；addPromptLine 加在子事项之前", () => {
 
 test("依赖图、传递闭包防环、稳定 key、父事项聚合状态", () => {
   const t = [
-    "- [ ] 主线 space:x",
+    "- [ ] 主线",
     "  - [x] 实现 id:a",
     "  - [ ] 冒烟 id:b",
     "  - [ ] 手动跑 id:c dep:a,b",
@@ -216,7 +208,7 @@ test("依赖图、传递闭包防环、稳定 key、父事项聚合状态", () =
     "- [ ] 环2 id:q dep:p",
     "- [ ] 自依赖 id:self dep:self,nope",
   ].join("\n");
-  const items = parse(t);
+  const items = parse(t, "x");
   const g = depGraph(items);
   expect(g.up[3]).toEqual([1, 2]);
   expect(g.down[1]).toEqual([3, 5]);

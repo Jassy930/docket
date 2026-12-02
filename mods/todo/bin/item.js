@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
-// bun bin/item.js accept|reject|confirm|comment "<整行>" [--nth N] [意见或评论]
+// bun bin/item.js accept|reject|confirm|comment "<整行>" [--nth N] [--space S] [意见或评论]
 // bun bin/item.js accept|reject|confirm|comment --title "<标题关键字>" [--space S] [意见或评论]
-import { parse, toggle, unflag, addPromptLine, addComment, findSpace, slug, ymd } from "../todo.js";
+import { join } from "node:path";
+import { parseFile, toggle, unflag, addPromptLine, addComment, projectFile, slug, ymd } from "../todo.js";
 import { tags, protocol, promptLine, wakeMessages, ui } from "../i18n.js";
-import { readConfig, leaderGuide } from "./config.js";
+import { readConfig, loadItems, findItem, moveItem, leaderGuide } from "./config.js";
 import { findOwner, getAgent, sendToAgent } from "./lead.js";
 
-const usage = '用法：bun bin/item.js accept|reject|confirm|comment ("<整行>" [--nth N] 或 --title "<关键字>" [--space S]) [意见或评论]';
+const usage = '用法：bun bin/item.js accept|reject|confirm|comment ("<整行>" [--nth N] 或 --title "<关键字>") [--space S] [意见或评论] | move "<整行>" [--nth N] [--space S] --to <项目>';
 
 function readArgs([cmd, ...args]) {
   const pos = [];
@@ -16,7 +17,7 @@ function readArgs([cmd, ...args]) {
     if (arg === "--" && i === args.length - 2) {
       pos.push(args[i + 1]);
       break;
-    } else if (["--title", "--space", "--nth"].includes(arg)) {
+    } else if (["--title", "--space", "--nth", "--to"].includes(arg)) {
       const value = args[++i];
       if (!value?.trim() || value.startsWith("--")) throw new Error(`${arg} 缺少参数`);
       opts[arg.slice(2)] = value.trim();
@@ -24,28 +25,24 @@ function readArgs([cmd, ...args]) {
       pos.push(arg);
     }
   }
-  if (!["accept", "reject", "confirm", "comment"].includes(cmd)) throw new Error(usage);
-  const { title, space } = opts;
+  if (!["accept", "reject", "confirm", "comment", "move"].includes(cmd)) throw new Error(usage);
+  const { title, space, to } = opts;
+  if (cmd === "move" ? (!to || title) : to) throw new Error(usage);
   const nth = Number(opts.nth ?? 0);
-  if (title && opts.nth || space && !title || !Number.isSafeInteger(nth) || nth < 0) throw new Error(usage);
+  if (title && opts.nth || !Number.isSafeInteger(nth) || nth < 0) throw new Error(usage);
   const line = title ? null : pos.shift();
   if (!title && !line) throw new Error(usage);
   const needsNote = cmd === "reject" || cmd === "comment";
   if (pos.length !== (needsNote ? 1 : 0) || needsNote && !pos[0].trim()) throw new Error(usage);
-  return { cmd, line, nth, title, space, note: pos[0]?.trim().replace(/\s*\n\s*/g, " ") };
+  return { cmd, line, nth, title, space, to, note: pos[0]?.trim().replace(/\s*\n\s*/g, " ") };
 }
 
-export function selectItem(items, { line, nth = 0, title, space }) {
-  if (title === undefined) {
-    const item = items.find((it) => it.line === line && it.nth === nth);
-    if (!item) throw new Error("找不到这条事项，请核对整行原文、缩进和 --nth");
-    return item;
-  }
-  const token = space && slug(space);
-  const matches = items.filter((it) => it.title.includes(title) && (!token || (it.space ?? it.group) === token));
+export function selectItem(items, { line, nth = 0, title, space }, lang = "zh") {
+  if (title === undefined) return findItem(items, line, nth, space, lang);
+  const matches = items.filter((it) => it.title.includes(title) && (!space || it.file === projectFile(space)));
   if (!matches.length) throw new Error(`找不到标题含「${title}」的事项`);
   if (matches.length > 1) {
-    const lines = matches.map((it) => `${it.line}　--nth ${it.nth}`);
+    const lines = matches.map((it) => `${it.line}　--nth ${it.nth}　--space ${Bun.$.escape(it.file.slice(0, -3))}`);
     throw new Error(`标题「${title}」匹配多条，请用整行和 --nth 选择：\n${lines.join("\n")}`);
   }
   return matches[0];
@@ -57,12 +54,13 @@ export function checkAction(cmd, it, lang = "zh") {
   if (cmd === "confirm" && !it.flags.includes(tags.approval)) throw new Error(ui[lang].mustConfirm(protocol[lang].tags.approval));
 }
 
-async function writeItem(args, { todoFile, lang }) {
+async function writeItem(args, selected, { todoDir, lang }) {
+  const path = join(todoDir, selected.file);
   const { cmd, note } = args;
   for (let i = 0; i < 3; i++) {
-    const cur = await Bun.file(todoFile).text();
-    const items = parse(cur);
-    const it = selectItem(items, args);
+    const cur = await Bun.file(path).text();
+    const items = parseFile(selected.file, cur);
+    const it = findItem(items, selected.line, selected.nth, null, lang);
     checkAction(cmd, it, lang);
     const { line, nth } = it;
     const date = ymd(new Date());
@@ -76,12 +74,12 @@ async function writeItem(args, { todoFile, lang }) {
         next = unflag(next, line, nth, tags.acceptance);
         break;
     }
-    if (await Bun.file(todoFile).text() !== cur) continue;
-    await Bun.write(todoFile, next);
+    if (await Bun.file(path).text() !== cur) continue;
+    await Bun.write(path, next);
     // 去标签可能改变同一整行的出现序号，但追加意见不会改变事项的顺序。
-    return { it: cmd === "reject" ? parse(next)[items.indexOf(it)] : it, date };
+    return { it: cmd === "reject" ? parseFile(it.file, next)[items.indexOf(it)] : it, date };
   }
-  throw new Error("todo.md 一直在被改，本次没有写入，请稍后重试");
+  throw new Error("事项文件一直在被改，本次没有写入，请稍后重试");
 }
 
 function run(...argv) {
@@ -106,7 +104,7 @@ async function notify(cmd, it, note, date, config) {
     case "reject": {
       const ag = it.agent && getAgent(it.agent);
       if (ag && ag.status !== "blocked") {
-        run("bun", `${import.meta.dir}/dispatch.js`, it.line, "--nth", String(it.nth), "--to", it.agent);
+        run("bun", `${import.meta.dir}/dispatch.js`, it.line, "--nth", String(it.nth), "--space", it.file.slice(0, -3), "--to", it.agent);
         return `已发回原会话 ${it.agent}`;
       }
       const reason = ag ? ui[config.lang].originalBlocked(it.agent) : ui[config.lang].originalEnded;
@@ -116,7 +114,7 @@ async function notify(cmd, it, note, date, config) {
     }
   }
   const spaces = JSON.parse(run("herdr-app", "ls")).spaces;
-  const sp = findSpace(spaces, it.space ?? it.group);
+  const sp = spaces.find((s) => slug(s.name) === it.group);
   const to = findOwner(sp, spaces, config, ui[config.lang]);
   if (!to) throw new Error(ui[config.lang].noOwner(config.hubSpace));
   await sendToAgent(to, msg, ui[config.lang]);
@@ -127,8 +125,14 @@ if (import.meta.main) {
   try {
     const config = readConfig();
     const args = readArgs(process.argv.slice(2));
-    const { it, date } = await writeItem(args, config);
-    console.log(`「${it.title}」已写入 todo.md`);
+    const selected = selectItem(loadItems(config), args, config.lang);
+    if (args.cmd === "move") {
+      const moved = moveItem(config, selected, args.to);
+      console.log(JSON.stringify({ file: moved.file, line: moved.line, nth: moved.nth }));
+      process.exit(0);
+    }
+    const { it, date } = await writeItem(args, selected, config);
+    console.log(`「${it.title}」已写入 ${it.file}`);
     console.log(await notify(args.cmd, it, args.note, date, config));
   } catch (err) {
     console.error(`item: ${err.message}`);

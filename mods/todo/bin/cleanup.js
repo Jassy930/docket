@@ -2,8 +2,8 @@
 // bun bin/cleanup.js [--dry-run]
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { readConfig } from "./config.js";
+import { join } from "node:path";
+import { readConfig, loadItems } from "./config.js";
 import { parse, ymd } from "../todo.js";
 
 function decision(space, t, items, archived, today, hubSpace) {
@@ -41,12 +41,12 @@ function run(command, ...args) {
 
 function cleanup(report) {
   const config = readConfig();
-  const items = parse(readFileSync(config.todoFile, "utf8"));
-  const dir = join(dirname(config.todoFile), "archive");
+  const items = loadItems(config);
+  const dir = join(config.todoDir, "archive");
   const archived = new Set();
-  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
-    if (!name.endsWith(".md")) continue;
-    for (const it of parse(readFileSync(join(dir, name), "utf8"))) {
+  for (const entry of existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }) : []) {
+    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    for (const it of parse(readFileSync(join(entry.parentPath, entry.name), "utf8"))) {
       if (it.agent) archived.add(it.agent);
     }
   }

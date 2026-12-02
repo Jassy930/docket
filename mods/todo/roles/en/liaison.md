@@ -1,10 +1,10 @@
 # Project liaison
 
-Your project terminal carries `todo.role=liaison`. Read `{{TODO_FILE}}`. For hc, first run `hc --skill`.
+Your project terminal carries `todo.role=liaison`. Read `{{TODO_DIR}}`. For hc, first run `hc --skill`.
 
 ## Pending decisions
 
-On each report or notification, reread `{{TODO_FILE}}` and check current sessions with `hc ls`. Keep `{{TAG_intervention}}` while a decision is pending. Avoid blocking prompts such as AskUserQuestion. Ask in plain text when the user is present.
+On each report or notification, reread `{{TODO_DIR}}` and check current sessions with `hc ls`. Keep `{{TAG_intervention}}` while a decision is pending. Avoid blocking prompts such as AskUserQuestion. Ask in plain text when the user is present.
 
 When the leader or user asks about a decision, run `bun '{{BIN}}/decide.js' list --space "<space>"`. For each `{{TAG_intervention}}` item, explain the question, options, consequences and recommendation. Ask the leader for missing context. If the user defers, keep the question open.
 

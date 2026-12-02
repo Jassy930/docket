@@ -7,7 +7,7 @@ import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
   props, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
-import { parse, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, findSpace, withSpace, slug, keyOf } from "./todo.js";
+import { parse, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, findSpace, slug, keyOf } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
@@ -109,8 +109,7 @@ export default class Todo extends View {
       const title = this.input.value().trim();
       if (!title) return;
       this.input.set_value("");
-      const linked = withSpace(title, currentSpace()?.name);
-      this.edit(cx, (t) => add(t, linked, this.lang), () => this.overlay && closeOverlay(this.overlay));
+      this.edit(cx, (t) => add(t, title, this.lang), () => this.overlay && closeOverlay(this.overlay));
     });
     this.note = InputState.new({ placeholder: this.ui.rejectPlaceholder });
     this.note.on("submit", (_e, cx) => this.reject(cx));

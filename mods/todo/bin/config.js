@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { ui } from "../i18n.js";
+import { cutItem, parseFile, projectFile } from "../todo.js";
 import manifest from "../mod.json";
 
 const language = (value) => (value ?? process.env.LANG ?? "").startsWith("zh") ? "zh" : "en";
@@ -42,7 +43,10 @@ export function skillStatus() {
 
 export function readConfig() {
   const saved = readJson(configFile);
-  const todoFile = resolve(dataHome, expandHome(saved?.todoFile ?? "todo.md"));
+  const lang = language(saved?.lang);
+  if (saved && Object.hasOwn(saved, "todoFile")) throw Error(ui[lang].todoFileRemoved);
+  const todoDir = resolve(dataHome, expandHome(saved?.todoDir ?? "todo"));
+  mkdirSync(todoDir, { recursive: true });
   const agents = {};
   const defaults = { claude: { app: "claude-code" }, antigravity: { taskArg: ["-i"] } };
   for (const key of new Set([...Object.keys(defaults), ...Object.keys(saved?.agents ?? {})])) {
@@ -51,13 +55,65 @@ export function readConfig() {
 
   return {
     version: saved?.version ?? 1,
-    lang: language(saved?.lang),
-    todoFile,
+    lang,
+    todoDir,
     hubSpace: saved?.hubSpace ?? "todo-hub",
     agents,
     policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", notesFile: null, autoCleanup: true, ...saved?.policy },
     configured: saved !== null,
   };
+}
+
+export function listFiles({ todoDir }) {
+  return readdirSync(todoDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => entry.name).sort();
+}
+
+export function loadItems(config) {
+  return listFiles(config).flatMap((file) => parseFile(file, readFileSync(join(config.todoDir, file), "utf8")));
+}
+
+export function findItem(items, line, nth = 0, space, lang = language()) {
+  const sameLine = items.filter((it) => it.line === line);
+  const matches = sameLine.filter((it) => it.nth === nth && (!space || it.file === projectFile(space)));
+  if (matches.length === 1) return matches[0];
+  const projects = (rows) => [...new Set(rows.map((it) => it.file.slice(0, -3)))].join(", ");
+  if (matches.length > 1) throw Error(ui[lang].ambiguousLine(projects(matches)));
+  throw Error(ui[lang].lineMissing + (sameLine.length ? " (" + projects(sameLine) + ", --nth)" : ""));
+}
+
+export function listLocator(items, it) {
+  const duplicate = items.some((x) => x.file !== it.file && x.line === it.line && x.nth === it.nth);
+  return it.line + (it.nth ? "　--nth " + it.nth : "") + (duplicate ? "　--space " + Bun.$.escape(it.file.slice(0, -3)) : "");
+}
+
+function readOptional(path) {
+  try { return readFileSync(path, "utf8"); }
+  catch (err) { if (err.code === "ENOENT") return null; throw err; }
+}
+
+export function moveItem(config, it, toSpace) {
+  if (it.indent !== 0) throw Error("只能移动顶层事项，子事项请手动处理。");
+  const file = projectFile(toSpace);
+  if (file === it.file) return it;
+  const source = join(config.todoDir, it.file);
+  const dest = join(config.todoDir, file);
+  const original = readFileSync(source, "utf8");
+  const cut = cutItem(original, it.line, it.nth);
+  if (!cut) throw Error(ui[config.lang].lineMissing);
+  const before = readOptional(dest);
+  const nth = parseFile(file, before).filter((x) => x.line === it.line).length;
+  const next = (before ?? "") + (before && !before.endsWith("\n") ? "\n" : "") + cut.block + "\n";
+  if (readOptional(dest) !== before) throw Error(file + " 刚被修改，请重试。");
+  writeFileSync(dest, next, { flag: before === null ? "wx" : "w" });
+  try {
+    if (readFileSync(source, "utf8") !== original) throw Error("文件已更改");
+    writeFileSync(source, cut.rest);
+  } catch (err) {
+    throw Error("已复制到 " + file + "，" + it.file + " 未删：" + err.message);
+  }
+  return findItem(parseFile(file, next), it.line, nth, toSpace, config.lang);
 }
 
 export function readAgentCache(lang = language()) {
@@ -68,6 +124,5 @@ export function readAgentCache(lang = language()) {
 
 if (import.meta.main) {
   const config = readConfig();
-  mkdirSync(dataHome, { recursive: true });
-  console.log(JSON.stringify({ config, localMachine, cacheFile, leaderGuide, todoDir: dirname(config.todoFile), skill: skillStatus() }));
+  console.log(JSON.stringify({ config, localMachine, cacheFile, leaderGuide, files: listFiles(config), skill: skillStatus() }));
 }

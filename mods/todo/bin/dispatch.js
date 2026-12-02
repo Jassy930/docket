@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 // bun bin/dispatch.js "<事项整行原文>" [--nth N] [--space 名称] [--agent key | --to 终端]
+import { join } from "node:path";
 import { tags, protocol, ui, dispatchTask } from "../i18n.js";
-import { parse, setAgent, slug, unmetDeps } from "../todo.js";
+import { projectFile, setAgent, slug, unmetDeps } from "../todo.js";
 import { launchArgs } from "../agents.js";
-import { readConfig, readAgentCache, localMachine } from "./config.js";
+import { readConfig, loadItems, findItem, moveItem, readAgentCache, localMachine } from "./config.js";
 import { sendToAgent, getAgent, findLead, findHub, projectFolder } from "./lead.js";
 
 const config = readConfig();
-const TODO = config.todoFile;
 const words = ui[config.lang];
 
 function die(msg, code = 1) { console.error(`dispatch: ${msg}`); process.exit(code); }
@@ -29,10 +29,17 @@ const line = argv[0];
 if (argv.includes("--prompt")) die(words.promptUsage);
 if (!line) die(words.dispatchUsage);
 
-const text = await Bun.file(TODO).text();
-const items = parse(text);
-const item = items.find((it) => it.line === line && it.nth === nth);
-if (!item) die(words.lineMissing);
+const items = loadItems(config);
+let item;
+try {
+  let source = spaceName;
+  if (!to && spaceName) {
+    const matches = items.filter((it) => it.line === line && it.nth === nth);
+    if (!matches.some((it) => it.file === projectFile(spaceName)) && matches.some((it) => it.group === null))
+      source = "_inbox";
+  }
+  item = findItem(items, line, nth, source, config.lang);
+} catch (err) { die(err.message); }
 if (item.done) die(words.alreadyDone);
 if (item.flags.includes(tags.approval)) die(words.dispatchHeld(protocol[config.lang].tags.approval), 3);
 const unmet = unmetDeps(items, item);
@@ -56,8 +63,8 @@ if (to) {
 } else {
   if (item.agent && live.some((t) => t.address === item.agent))
     die(words.assigned(item.agent), 2);
-  const token = spaceName ? slug(spaceName) : item.space ?? item.group;
-  if (!token) die(words.spaceRequired);
+  const token = spaceName ? slug(spaceName) : item.group;
+  if (!token || token === "_inbox") die(words.spaceRequired);
   space = spaces.find((s) => slug(s.name) === token);
   if (!space) die(words.unknownSpace(token));
 }
@@ -83,6 +90,9 @@ if (to) {
   let launch;
   try { launch = launchArgs(cache, space.machine ?? localMachine, config, agent, task, live); }
   catch (err) { die(err.message); }
+  if (item.group === null) {
+    try { item = moveItem(config, item, space.name); } catch (err) { die(err.message); }
+  }
   res = JSON.parse(sh("herdr-app", "do", "tab.new", JSON.stringify({
     space: space.id, folder: projectFolder(space), name: item.title.slice(0, 16),
     ...launch, focus: false,
@@ -94,14 +104,15 @@ if (to) {
 }
 
 // 写回 agent:<终端>。写之前再读一次，文件被面板或别人改过就基于新内容重做；行没了只提示。
+const path = join(config.todoDir, item.file);
 let wrote = false;
 for (let i = 0; i < 3 && !wrote; i++) {
-  const cur = await Bun.file(TODO).text();
-  const next = setAgent(cur, line, nth, res.terminal);
+  const cur = await Bun.file(path).text();
+  const next = setAgent(cur, line, item.nth, res.terminal);
   // 没变化：要么这一行本来就记着这个会话（续推时常见，算成功），要么这一行没了。
-  if (next === cur) { wrote = line.includes(`agent:${res.terminal}`) && cur.split("\n").includes(line); break; }
-  if ((await Bun.file(TODO).text()) !== cur) continue;
-  await Bun.write(TODO, next);
+  if (next === cur) { wrote = line.includes(`agent:${res.terminal}`) && cur.split("\n").filter((l) => l === line).length > item.nth; break; }
+  if ((await Bun.file(path).text()) !== cur) continue;
+  await Bun.write(path, next);
   wrote = true;
 }
 if (!wrote) console.error("dispatch: " + words.assignWarning(res.terminal));

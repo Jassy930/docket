@@ -2,7 +2,7 @@
 
 ## Taking ownership
 
-Read `{{CONFIG}}` and `{{TODO_FILE}}`. For hc, first run `hc --skill`. Complete these steps when the user appoints you. If you already hold the role, resume from the current task and session state on each report or panel event.
+Read `{{CONFIG}}` and `{{TODO_DIR}}`. For hc, first run `hc --skill`. Complete these steps when the user appoints you. If you already hold the role, resume from the current task and session state on each report or panel event.
 
 1. Identify the project space and run `bun '{{BIN}}/lead.js' "<space>"` to find its current leader. If another session owns it, complete the handover and have that leader clear its role label.
 2. Label your own terminal (`$HC_TERMINAL_ID`) with `todo.role=lead`. Run the lookup again and verify it returns your address.
@@ -11,7 +11,7 @@ Read `{{CONFIG}}` and `{{TODO_FILE}}`. For hc, first run `hc --skill`. Complete 
 5. If `policy.liaisonAgent` is configured, look up the liaison with `bun '{{BIN}}/lead.js' "<space>" --role liaison`. Work with the existing liaison or start the missing one with `bun '{{BIN}}/decide.js' start-liaison "<space>"`.
 6. Record the project status, active work and next steps in tasks for this space. Update existing items where they cover that work and tell the user you're ready.
 
-**On every wake-up**, reread `{{TODO_FILE}}` and check the live sessions with `hc ls`. Find the item by space or group, then check its `agent:`, checkbox, tags and latest quoted lines. Panel messages are wake-up signals. Act on the current file. Verify worker reports before updating the item.
+**On every wake-up**, reread `{{TODO_DIR}}` and check the live sessions with `hc ls`. Find the item by space or group, then check its `agent:`, checkbox, tags and latest quoted lines. Panel messages are wake-up signals. Act on the current file. Verify worker reports before updating the item.
 
 ## Confirmation and dispatch
 
