@@ -178,6 +178,25 @@ test("联络员默认关闭，启用后按自己的 agent 配置和缓存启动"
   expect(launch.task).toContain(join(data, "skill/roles/liaison.md"));
 });
 
+test("leader 退回 shell 时 --folder 仍优先返回它声明的目录", () => {
+  const shell = { state: "live", foreground: { argv: ["/bin/zsh"] }, status: null };
+  const worker = { ...shell, address: "worker", labels: { "todo.folder": "/worker" } };
+  const leader = { ...shell, address: "leader", labels: { "todo.role": "lead", "todo.folder": "/declared" } };
+  const space = { name: "demo", folder: "/registered", tabs: [
+    { terminals: [{ terminal: worker.address }] }, { terminals: [{ terminal: leader.address }] },
+  ] };
+  const folder = () => {
+    writeFileSync(join(root, "state.json"), JSON.stringify({ spaces: [space], terminals: [worker, leader] }));
+    return cli("lead", "demo", "--folder").out.trim();
+  };
+  expect(folder()).toBe("/declared");
+  expect(cli("lead", "demo").code).toBe(1);
+  delete leader.labels["todo.folder"];
+  expect(folder()).toBe("/worker");
+  delete worker.labels["todo.folder"];
+  expect(folder()).toBe("/registered");
+});
+
 test("旧联络员标签跳过 shell，允许接替，blocked 时保留在任并提示人工处理", async () => {
   sessions();
   save("config.json", { hubSpace: "inbox", policy: { liaisonAgent: "reader" } });

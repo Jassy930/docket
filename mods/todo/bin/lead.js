@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // 找某个 space 里担任某个角色的会话：前台 agent 在岗且带有 hc 标签 todo.role=<role> 的终端。
 //   bun bin/lead.js <space 名> [--role lead|liaison|hub]   有就打印终端地址；缺岗时在 stderr 提示，退出码 1
-//   bun bin/lead.js <space 名> --folder                 打印项目真实目录（leader 的 todo.folder 优先，否则 space 登记的目录）
+//   bun bin/lead.js <space 名> --folder                 打印项目真实目录（依次取 leader 的 todo.folder、其他终端的 todo.folder、space 登记的目录）
 //   bun bin/lead.js --owner <space 名> --send "<消息>"    通知当前项目负责人，缺岗时找中枢
 //   hc label <终端> todo.role=lead                      指定角色（同一个 space 每个角色只设一个）
 //   hc label <leader> todo.folder=<目录>                space 登记的目录不是项目真实目录时，由 leader 声明
@@ -14,11 +14,15 @@ function run(cmd, ...args) {
   return r.exitCode === 0 ? r.stdout.toString() : null;
 }
 
+function getTerminal(address) {
+  return JSON.parse(run("hc", "get", address, "--json") ?? "null");
+}
+
 const foregroundApps = new Map([["claude", "claude-code"], ["codex", "codex"], ["agy", "antigravity"]]);
 
 // hc 的 status.app 能识别进程名是版本号的 Claude；刚启动时也可以从前台命令识别。
 export function getAgent(address) {
-  const info = JSON.parse(run("hc", "get", address, "--json") ?? "null");
+  const info = getTerminal(address);
   if (info?.state !== "live") return null;
   const command = info.foreground?.argv?.[0] || info.foreground?.name || "";
   const exe = command.split(/[\\/]/).pop().toLowerCase().replace(/^-|\.exe$/g, "");
@@ -55,11 +59,19 @@ export function findOwner(space, spaces, config) {
   return findLead(space) ?? findHub(spaces, config);
 }
 
-// 项目的真实目录：leader 用 hc 标签 todo.folder=<目录> 声明的优先，没有才用 space 登记的目录。
+// todo.folder 属于项目，声明目录的 agent 退出后仍然有效。
 export function projectFolder(space) {
-  const lead = findLead(space);
-  const label = lead && JSON.parse(run("hc", "get", lead, "--json") ?? "null")?.labels?.["todo.folder"];
-  return label || space.folder || undefined;
+  let otherFolder;
+  for (const tab of space.tabs ?? []) {
+    for (const { terminal } of tab.terminals ?? []) {
+      const labels = getTerminal(terminal)?.labels;
+      const folder = labels?.["todo.folder"];
+      if (!folder) continue;
+      if (labels["todo.role"] === "lead") return folder;
+      otherFolder ??= folder;
+    }
+  }
+  return otherFolder || space.folder || undefined;
 }
 
 if (import.meta.main) {
