@@ -95,7 +95,7 @@ if (to) {
   try { launch = launchArgs(cache, space.machine ?? localMachine, config, agent, task, live); }
   catch (err) { die(err.message); }
   if (item.group === null) {
-    try { item = moveItem(config, item, space.name); } catch (err) { die(err.message); }
+    try { item = moveItem(config, item, space.name, { withParent: true }); } catch (err) { die(err.message); }
   }
   res = JSON.parse(sh("herdr-app", "do", "tab.new", JSON.stringify({
     space: space.id, folder: projectFolder(space), name: item.title.slice(0, 16),

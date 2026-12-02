@@ -127,6 +127,10 @@ if (import.meta.main) {
     const args = readArgs(process.argv.slice(2));
     const selected = selectItem(loadItems(config), args, config.lang);
     if (args.cmd === "move") {
+      if (args.to !== "_inbox") {
+        const spaces = JSON.parse(run("herdr-app", "ls")).spaces;
+        if (!spaces.some((sp) => slug(sp.name) === slug(args.to))) throw Error(ui[config.lang].unknownSpace(args.to));
+      }
       const moved = moveItem(config, selected, args.to);
       console.log(JSON.stringify({ file: moved.file, line: moved.line, nth: moved.nth }));
       process.exit(0);

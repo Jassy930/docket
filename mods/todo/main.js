@@ -67,20 +67,7 @@ export default class Todo extends View {
         this.initInputs(cx);
         this.localMachine = localMachine;
         this.cacheFile = cacheFile;
-        await this.load(cx, files);
-        this.ready = true;
-        cx.notify();
-        if (this.isPanel) {
-          cx.spawn(async (cx) => this.refreshAgents(cx, currentSpace()?.machine ?? null));
-          if (this.files.size) cx.spawn(() => this.archiveAndCleanup());
-        }
-        if (!this.overlay) {
-          try {
-            while ((await watchFolder(config.todoDir)).length) await this.load(cx);
-          } catch (err) {
-            notify({ title: this.ui.watchError, body: String(err), level: "warning" });
-          }
-        }
+        await this.loadAndWatch(cx, files);
       } catch (err) {
         this.loadError = String(err);
         cx.notify();
@@ -153,6 +140,35 @@ export default class Todo extends View {
     const r = await exec("bun", [this.dir + "/bin/config.js"], { cwd: this.dir });
     if (r.code !== 0) throw new Error(r.stderr.trim() || r.stdout.trim());
     return JSON.parse(r.stdout);
+  }
+
+  async loadAndWatch(cx, names) {
+    let loadFailed = false;
+    for (;;) {
+      try {
+        await this.load(cx, names);
+        loadFailed = false;
+      } catch (err) {
+        if (this.overlay) throw err;
+        if (!loadFailed) notify({ title: this.ui.loadError(String(err)), level: "warning" });
+        loadFailed = true;
+      }
+      if (!loadFailed && !this.ready) {
+        this.ready = true;
+        cx.notify();
+        if (this.isPanel) {
+          cx.spawn(async (cx) => this.refreshAgents(cx, currentSpace()?.machine ?? null));
+          if (this.files.size) cx.spawn(() => this.archiveAndCleanup());
+        }
+      }
+      if (this.overlay) return;
+      try { await watchFolder(this.config.todoDir); }
+      catch (err) {
+        notify({ title: this.ui.watchError, body: String(err), level: "warning" });
+        return;
+      }
+      names = undefined;
+    }
   }
 
   async load(cx, names) {

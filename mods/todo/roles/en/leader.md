@@ -24,7 +24,7 @@ bun '{{BIN}}/dispatch.js' "<exact item line>" --space "<project>" --agent "<key>
 bun '{{BIN}}/dispatch.js' "<exact item line>" --space "<project>" --to "<original terminal>"
 ```
 
-Dispatch records `agent:` and tells the worker how to report. Verify the result, put the outcome and evidence in its detail, and mark it `{{TAG_acceptance}}`. Only the user can check off an item awaiting acceptance.
+Dispatching an inbox subtask moves its whole top-level block into the target project and launches the selected subtask. Dispatch records `agent:` and tells the worker how to report. Verify the result, put the outcome and evidence in its detail, and mark it `{{TAG_acceptance}}`. Only the user can check off an item awaiting acceptance.
 
 ## User decisions
 

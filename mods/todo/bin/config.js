@@ -93,25 +93,26 @@ function readOptional(path) {
   catch (err) { if (err.code === "ENOENT") return null; throw err; }
 }
 
-export function moveItem(config, it, toSpace) {
-  if (it.indent !== 0) throw Error("只能移动顶层事项，子事项请手动处理。");
+export function moveItem(config, it, toSpace, { withParent = false } = {}) {
+  const words = ui[config.lang];
+  if (it.indent !== 0 && !withParent) throw Error(words.moveTopOnly);
   const file = projectFile(toSpace);
   if (file === it.file) return it;
   const source = join(config.todoDir, it.file);
   const dest = join(config.todoDir, file);
   const original = readFileSync(source, "utf8");
-  const cut = cutItem(original, it.line, it.nth);
-  if (!cut) throw Error(ui[config.lang].lineMissing);
+  const cut = cutItem(original, it.line, it.nth, withParent);
+  if (!cut) throw Error(withParent ? words.blockMissing : words.lineMissing);
   const before = readOptional(dest);
-  const nth = parseFile(file, before).filter((x) => x.line === it.line).length;
+  const nth = parseFile(file, before).filter((x) => x.line === it.line).length + cut.nthInBlock;
   const next = (before ?? "") + (before && !before.endsWith("\n") ? "\n" : "") + cut.block + "\n";
-  if (readOptional(dest) !== before) throw Error(file + " 刚被修改，请重试。");
+  if (readOptional(dest) !== before) throw Error(file + " — " + words.fileBusy);
   writeFileSync(dest, next, { flag: before === null ? "wx" : "w" });
   try {
-    if (readFileSync(source, "utf8") !== original) throw Error("文件已更改");
+    if (readFileSync(source, "utf8") !== original) throw Error(words.fileBusy);
     writeFileSync(source, cut.rest);
   } catch (err) {
-    throw Error("已复制到 " + file + "，" + it.file + " 未删：" + err.message);
+    throw Error(words.moveCopied(file, it.file, err.message));
   }
   return findItem(parseFile(file, next), it.line, nth, toSpace, config.lang);
 }

@@ -273,12 +273,18 @@ function blockEnd(lines, i) {
   return end;
 }
 
-export function cutItem(text, line, nth = 0) {
+export function cutItem(text, line, nth = 0, withParent = false) {
   const lines = (text ?? "").split("\n");
   const i = locate(lines, line, nth);
   if (i < 0) return null;
-  const block = lines.splice(i, blockEnd(lines, i) - i).join("\n");
-  return { block, rest: lines.join("\n") };
+  let start = i;
+  if (withParent) {
+    while (start > 0 && !/^\S/.test(lines[start])) start--;
+    if (!ITEM.test(lines[start]) || /^\s/.test(lines[start])) return null;
+  }
+  const nthInBlock = lines.slice(start, i).filter((l) => l === line).length;
+  const block = lines.splice(start, blockEnd(lines, start) - start).join("\n");
+  return { block, rest: lines.join("\n"), nthInBlock };
 }
 
 export const remove = (text, line, nth = 0) => cutItem(text, line, nth)?.rest ?? text;

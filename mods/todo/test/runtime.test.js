@@ -155,6 +155,39 @@ test("三个项目文件：同名行定位、整块移动、跨项目依赖与�
   expect(JSON.parse(read(join(root, "launch.json"))).space).toBe("sample-project");
 });
 
+test("派发收件箱孙项时移动顶层整块，按目标文件中的新序号写回", async () => {
+  sessions();
+  await cache(hostname(), [entry("writer")]);
+  const dir = join(data, "todo");
+  const inbox = join(dir, "_inbox.md"), dest = join(dir, "demo.md");
+  const child = "    - [ ] 校对";
+  const keep = ["- [ ] 留下", "  - [ ] 第一版", child, ""].join("\n");
+  const block = ["- [ ] 移动", "  详情", "", "  - [ ] 初稿", child,
+    "  - [ ] 终稿", child, "      > 只校对终稿", "  - [ ] 发布", ""].join("\n");
+  const previous = ["- [ ] 原项目", "  - [ ] 目录", child, ""].join("\n").repeat(3);
+  writeFileSync(inbox, keep + block + "- [ ] 下一项\n");
+  writeFileSync(dest, previous);
+  const result = cli("dispatch", child, "--nth", "2", "--space", "demo", "--from-inbox", "--agent", "writer");
+  expect(result.code, result.err).toBe(0);
+  expect(JSON.parse(result.out).wrote).toBe(true);
+  expect(read(inbox)).toBe(keep + "- [ ] 下一项\n");
+  expect(read(dest)).toBe(previous + block.replace(child + "\n      >", child + " agent:sample-worker\n      >"));
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("只校对终稿");
+});
+
+test("move 拒绝未知项目，保留收件箱例外", async () => {
+  sessions();
+  save("config.json", { lang: "en" });
+  const result = cli("item", "move", task, "--to", "unknown");
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("unknown” was not found");
+  expect(await Bun.file(join(data, "todo/unknown.md")).exists()).toBe(false);
+  expect(read(join(data, "todo/demo.md"))).toBe(task + "\n");
+  rmSync(join(root, "state.json"));
+  expect(cli("item", "move", task, "--to", "_inbox").code).toBe(0);
+  expect(read(join(data, "todo/_inbox.md"))).toBe(task + "\n");
+});
+
 test("刷新保留各机器的启动命令，菜单仅列已安装并把默认项放首位", async () => {
   await cache("sample-host", [entry("reader")]);
   const result = await cache("sample-remote", [entry("other"), entry("writer"), entry("missing", false)]);
@@ -497,6 +530,29 @@ async function testPanel(host = {}) {
   panel.dir = join(import.meta.dir, "..");
   return panel;
 }
+
+test("目录监听遇空批次仍刷新，连续两次读取失败只提醒一次并能恢复", async () => {
+  const messages = [];
+  let watches = 0;
+  const panel = await testPanel({
+    watchFolder: async () => {
+      if (++watches === 4) throw Error("test watch closed");
+      return [];
+    },
+    notify: (notice) => messages.push(notice.title),
+  });
+  let loads = 0;
+  panel.config = JSON.parse(cli("config").out).config;
+  panel.setLanguage(panel.config.lang);
+  panel.load = async () => {
+    if (++loads <= 2) throw Error("read failed");
+  };
+  await panel.loadAndWatch({ notify() {} }, ["demo.md"]);
+  expect(watches).toBe(4);
+  expect(loads).toBe(4);
+  expect(messages.filter(title => title.includes("read failed"))).toHaveLength(1);
+  expect(panel.ready).toBe(true);
+});
 
 test("面板重列文件，使用各文件的原文重试写入；从收件箱派发同名行", async () => {
   sessions();

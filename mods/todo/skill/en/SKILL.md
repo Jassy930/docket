@@ -21,7 +21,7 @@ Read `{{TODO_DIR}}/<project>.md` before editing. Use the space name with outer w
 
 Keep the title short. Put detail for the user and quoted instructions for the worker immediately below it. Indent children two spaces. Use `@YYYY-MM-DD` for a real due date. Prefix each `id:` with its project so it is unique across projects. List prerequisite IDs in `dep:`, separated by commas. Mark completed personal items `[x]` with `done:YYYY-MM-DD`. The panel archives eligible completed top-level blocks after three days in `{{TODO_DIR}}/archive/<project>/YYYY-MM.md`.
 
-Append top-level items to the end of this project's file and children to the end of their parent's whole block. Edit only this project's file. To move a top-level item, use `bun '{{BIN}}/item.js' move "<exact line>" --space "<source>" --to "<destination>"`.
+Append top-level items to the end of this project's file and children to the end of their parent's whole block. Edit only this project's file. To move a top-level item, use `bun '{{BIN}}/item.js' move "<exact line>" --space "<source>" --to "<destination>"`. The destination must be an existing Herdr space or `_inbox`.
 
 Use `{{TAG_research}}` for a research item or `{{TAG_hub}}` to ask the hub to coordinate it. The owner and panel maintain `agent:`, `{{TAG_approval}}` (awaiting permission to dispatch), `{{TAG_intervention}}` (needs a decision) and `{{TAG_acceptance}}` (awaiting user review). Preserve assignments and pending review when editing.
 

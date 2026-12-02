@@ -39,10 +39,7 @@ function run(command, ...args) {
   return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-function cleanup(report) {
-  const config = readConfig();
-  const items = loadItems(config);
-  const dir = join(config.todoDir, "archive");
+export function archivedAgents(dir) {
   const archived = new Set();
   for (const entry of existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }) : []) {
     if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
@@ -50,6 +47,13 @@ function cleanup(report) {
       if (it.agent) archived.add(it.agent);
     }
   }
+  return archived;
+}
+
+function cleanup(report) {
+  const config = readConfig();
+  const items = loadItems(config);
+  const archived = archivedAgents(join(config.todoDir, "archive"));
   const list = JSON.parse(run("hc", "ls", "--label", "todo.managed=1", "--json"));
   const managed = new Set(list.terminals.map((t) => t.address));
   report.unmatched = [...managed].filter((a) => !archived.has(a) && !items.some((it) => it.agent === a));
