@@ -1,12 +1,13 @@
 // 事项文件的纯文本处理，不依赖 herdr；面板（main.js）和派发脚本（bin/dispatch.js）共用，bun test 覆盖。
 // 非事项行（标题、空行、备注）原样保留。
 
-import { protocol, tags, kinds, roles, localTag, threadEntry, promptLine, ui } from "./i18n.js";
+import { protocol, tags, kinds, roles, localTag, threadEntry, promptLine, attachmentEntry, ui } from "./i18n.js";
 export { threadEntry } from "./i18n.js";
 
 const ITEM = /^(\s*)- \[([ xX])\] (.*)$/;
 const DUE = /(?:^|\s)@(\d{4}-\d{2}-\d{2})(?=\s|$)/;
 export const dueDate = line => DUE.exec(line)?.[1] ?? null;
+export const attachmentDir = "data/docket/attachments";
 const AGENT = /(?:^|\s)agent:(\S+)/;
 const DONE = /(?:^|\s)done:(\d{4}-\d{2}-\d{2})(?=\s|$)/; // 完成日期，归档按它算
 // 依赖：被依赖的事项带 id:<短名>，依赖它的事项写 dep:<短名>[,<短名>]。id 全局唯一，可以跨项目。
@@ -36,6 +37,11 @@ export function parse(text, group = null) {
       const txt = line.trim();
       const key = txt.startsWith(">") ? "prompt" : "detail";
       const body = key === "prompt" ? txt.replace(/^>\s?/, "") : txt;
+      const attachment = key === "prompt" && attachmentEntry(body);
+      if (attachment) {
+        last.attachments.push(attachment);
+        continue;
+      }
       last[key] += (last[key] ? "\n" : "") + body;
       const th = key === "prompt" && threadEntry(body);
       if (th) {
@@ -60,6 +66,7 @@ export function parse(text, group = null) {
       // prompt 里的对话行（用户评论 / 回复 / 决定 / 验收意见），面板单独显示成“对话”；comments 是其中的用户评论及处理状态。
       thread: [],
       comments: [],
+      attachments: [],
       due: dueDate(body),
       doneAt: DONE.exec(body)?.[1] ?? null,
       id: ID.exec(body)?.[1] ?? null,

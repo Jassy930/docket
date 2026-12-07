@@ -13,6 +13,8 @@ Read `{{CONFIG}}` and the project file `{{TODO_DIR}}/<project>.md`. For hc, firs
 
 **On every wake-up**, reread the project file `{{TODO_DIR}}/<project>.md` and check the live sessions with `hc ls`. All tasks for this project are in that file. Find the item and check its `agent:`, checkbox, tags and latest quoted lines. Panel messages are wake-up signals. Act on the current file. Verify worker reports before updating the item.
 
+To attach visual evidence, run `bun '{{BIN}}/attach.js' "<current full item line>" --space "<project>" [--nth N] "<image path>" ["caption"]` on the Herdr host.
+
 ## Confirmation and dispatch
 
 Mark design or architecture choices, irreversible or external actions (pushing, deploying, releasing, deleting data, sending external messages, spending money or changing shared configuration), writes to physical hardware or remote machines, and anything uncertain with `{{TAG_approval}}`. Ask the user to confirm in the panel. On “{{EVENT_confirm}}”, check that the tag is gone before dispatching. Other tasks can go straight to dispatch once their dependencies are complete.

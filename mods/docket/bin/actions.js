@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { tags, protocol, promptLine, ui } from "../i18n.js";
+import { tags, protocol, promptLine, attachmentLine, ui } from "../i18n.js";
 import { addComment, addPromptLine, parse, parseFile, projectFile, resolveComments, setAgent, toggle, unflag, unmetDeps } from "../todo.js";
 import manifest from "../mod.json" with { type: "json" };
 import { expandHome, resolveDataHome } from "./data-home.js";
@@ -79,6 +79,10 @@ export async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
       case "accept": next = toggle(cur, line, nth, date); break;
       case "confirm": next = unflag(cur, line, nth, tags.approval); break;
       case "comment": next = addComment(cur, line, nth, date, note, lang); break;
+      case "attach":
+        if (it.attachments.some(a => a.path === note.path && a.caption === note.caption)) return { it, date };
+        next = addPromptLine(cur, line, nth, attachmentLine(lang, { ...note, date }));
+        break;
       case "reject":
         next = addPromptLine(cur, line, nth, promptLine(lang, "feedback", date, note));
         next = unflag(next, line, nth, tags.acceptance);

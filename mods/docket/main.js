@@ -590,11 +590,17 @@ export default class Todo extends View {
     ].filter(Boolean);
   }
 
-  // 标签行：状态标签、普通标签、prompt、确认、agent 状态、space。没有内容时返回 null。
+  attachmentBadge(t, it, i) {
+    return this.chip(t, `attachments-${i}`, `📎 ${it.attachments.length}`, t.muted).tooltip(this.ui.attachments);
+  }
+
+  // 标签行没有内容时返回 null。
   chips(t, it, i, ctx, f, showSpace) {
     const flagColor = { [tags.approval]: t.working, [tags.intervention]: t.blocked, [tags.acceptance]: t.done };
-    if (!(showSpace || it.agent || it.flags.length || it.tags.length || it.prompt || it.comments.some((c) => !c.done))) return null;
+    const showAttachments = this.isPanel && it.attachments.length > 0;
+    if (!(showSpace || it.agent || it.flags.length || it.tags.length || it.prompt || showAttachments || it.comments.some((c) => !c.done))) return null;
     return h_flex().gap(4).flex_wrap()
+      .when(showAttachments, el => el.child(this.attachmentBadge(t, it, i)))
       .children(it.flags.map((g) => this.chip(t, `fl-${i}-${g}`, `#${localTag(g, this.lang)}`, flagColor[g])))
       .children(it.tags.map((g) => this.chip(t, `tg-${i}-${g}`, `#${localTag(g, this.lang)}`, t.dim)))
       .when(it.comments.some((c) => !c.done), (el) => el.child(

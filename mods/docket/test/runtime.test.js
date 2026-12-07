@@ -60,6 +60,50 @@ console.log(JSON.stringify(result));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+test("attach 写回目标项目中第 N 个同名行，跨项目复用原图，重试不重复追加", () => {
+  env.HERDR_APP_HOME = join(root, "herdr app");
+  env.HC_TERMINAL_ID = "sample-worker";
+  const src = join(root, "proof.SVG"), copy = join(root, "copy.svg");
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>';
+  writeFileSync(src, svg);
+  writeFileSync(copy, svg);
+  const demo = join(data, "todo/demo.md"), other = join(data, "todo/other.md");
+  const before = [task, task, "  现状", "  > 核对颜色", "  - [ ] 子项", "    > 子项指令", ""].join("\n");
+  writeFileSync(demo, before);
+  writeFileSync(other, task + "\n");
+  const attach = (...args) => {
+    const r = cli("attach", task, ...args);
+    expect(r.code, r.err).toBe(0);
+    return JSON.parse(r.out).path;
+  };
+  const path = attach("--space", "demo", "--nth", "1", src, "正面 · 校样");
+  const once = read(demo);
+  expect(path).toMatch(/^[0-9a-f]{64}\.svg$/);
+  const date = parse(once)[1].attachments[0].date;
+  expect(once).toBe(before.replace("  - [ ] 子项", `  > 附图（${date}，sample-worker）：正面 · 校样 · ${path}\n  - [ ] 子项`));
+  expect(attach("--space", "demo", "--nth", "1", copy, "正面 · 校样")).toBe(path);
+  expect(read(demo)).toBe(once);
+  expect(read(other)).toBe(task + "\n");
+  save("config.json", { lang: "en" });
+  expect(attach("--space", "other", copy)).toBe(path);
+  expect(read(other)).toContain(`  > Attachment (${date}, sample-worker): copy.svg · ${path}`);
+  const dir = join(env.HERDR_APP_HOME, "data/docket/attachments");
+  expect(readdirSync(dir)).toEqual([path]);
+  expect(read(join(dir, path))).toBe(svg);
+});
+
+test("attach 拒绝非法类型、改错后缀、超大文件和不存在的目标，不写附件或事项", () => {
+  env.HERDR_APP_HOME = join(root, "herdr app");
+  const attach = (file, ...opts) => cli("attach", task, "--space", "demo", ...opts, join(root, file));
+  writeFileSync(join(root, "bad.txt"), "text");
+  writeFileSync(join(root, "fake.png"), "text");
+  writeFileSync(join(root, "large.png"), Buffer.alloc(10 * 1024 * 1024 + 1));
+  for (const name of ["bad.txt", "fake.png", "large.png"]) expect(attach(name).code).toBe(1);
+  expect(attach("large.png", "--nth", "1").err).toContain("找不到");
+  expect(existsSync(env.HERDR_APP_HOME)).toBe(false);
+  expect(read(join(data, "todo/demo.md"))).toBe(task + "\n");
+});
+
 function sessions({ machine = null, workers = [] } = {}) {
   const terminals = [
     { address: "sample-decoy", agent: "claude-code", state: "live", labels: {} },
@@ -197,7 +241,9 @@ test("派发收件箱孙项时移动顶层整块，按目标文件中的新序�
   expect(JSON.parse(result.out).wrote).toBe(true);
   expect(read(inbox)).toBe(keep + "- [ ] 下一项\n");
   expect(read(dest)).toBe(previous + block.replace(child + "\n      >", child + " agent:sample-worker\n      >"));
-  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("只校对终稿");
+  const prompt = JSON.parse(read(join(root, "launch.json"))).task;
+  expect(prompt).toContain("只校对终稿");
+  expect(prompt).toContain('attach.js "<事项当前整行>" --space demo');
 });
 
 test("move 拒绝未知项目，保留收件箱例外", async () => {
@@ -539,10 +585,10 @@ test("归档位于自定义目录的项目子目录，cleanup dry-run 从相同�
 });
 
 async function testPanel(host = {}) {
-  mock.module("gpui-kit", () => ({ View: class {}, div: null }));
+  mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null }));
   mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null }));
   mock.module("herdr", () => ({
-    theme: null, appHome: null, knownAgents: null, readTextFile: null, writeTextFile: null,
+    theme: null, appHome: null, window: null, knownAgents: null, readTextFile: null, writeTextFile: null,
     watchFolder: null, checking: () => false, notify: null, setBadge: null, props: null, closeOverlay: null,
     focused: null, spaces: null, agents: null, run: null, hc: null,
     exec: (program, args, { cwd }) => {

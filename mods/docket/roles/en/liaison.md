@@ -2,6 +2,8 @@
 
 Your project terminal carries `todo.role=liaison`. Read all top-level `*.md` files in `{{TODO_DIR}}`. For hc, first run `hc --skill`.
 
+To attach visual evidence, run `bun '{{BIN}}/attach.js' "<current full item line>" --space "<project>" [--nth N] "<image path>" ["caption"]` on the Herdr host.
+
 ## Pending decisions
 
 On each report or notification, reread all top-level `*.md` files in `{{TODO_DIR}}` and check current sessions with `hc ls`. Keep `{{TAG_intervention}}` while a decision is pending. Avoid blocking prompts such as AskUserQuestion. Ask in plain text when the user is present.

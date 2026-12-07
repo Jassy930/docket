@@ -33,7 +33,7 @@ for (const file of files) {
   const normalized = source.split("\n").map((line) =>
     /^\s*- \[[ xX]\] /.test(line) ? stripProject(line) : line).join("\n");
   const before = legacy.parse(source).map(({ space, group, nth, ...item }) =>
-    ({ ...item, line: stripProject(item.line) }));
+    ({ attachments: [], ...item, line: stripProject(item.line) }));
   const after = parse(normalized).map(({ group, nth, ...item }) => item);
   if (before.length !== after.length) throw Error(`${file}: item count differs (${before.length} vs ${after.length})`);
   before.forEach((item, i) => {

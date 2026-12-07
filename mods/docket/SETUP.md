@@ -53,6 +53,8 @@ When renaming a Herdr space, rename its file and any archive directory as well. 
 
 **Upgrading from 0.1.x** requires moving existing data first. Back up the old list and archives. Split whole top-level blocks, including children, details and quotes, into files using the old `space:` marker. Put unassigned blocks in the inbox. Remove the old project marker from task lines and split monthly archives by project too. After verifying the blocks, replace `todoFile` in the config with `todoDir`, render the guides and reload the sidebar. Version 0.2.0 reports a migration error on the old setting.
 
+To attach an image from the Herdr host, run `bun "$MOD/bin/attach.js" "<current full item line>" --space "<project>" "<image path>" ["caption"]`. Add `--nth N` after the project for identical lines (zero-based). PNG, JPG/JPEG, GIF, WebP and SVG are accepted up to 10 MiB each. The caption defaults to the filename. The path in the task is relative to `$APP/data/docket/attachments/`, where identical images share one file. Click a thumbnail in Project progress to open the original.
+
 ## 4. Discover available agents
 
 Ask the user to open the installed Docket **sidebar** once on the target machine. For a remote project open the ▶ menu on an item in that space. Read the refreshed cache.

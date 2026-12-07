@@ -33,7 +33,7 @@ test("item 只允许通过或打回未完成的待验收事项，确认要求待
 });
 
 test("parse 只取事项行", () => {
-  const base = { nth: 0, agent: null, flags: [], group: null, detail: "", prompt: "", tags: [], doneAt: null, parent: null, id: null, deps: [], thread: [], comments: [] };
+  const base = { nth: 0, agent: null, flags: [], group: null, detail: "", prompt: "", tags: [], doneAt: null, parent: null, id: null, deps: [], thread: [], comments: [], attachments: [] };
   expect(parse(doc)).toEqual([
     { ...base, line: "- [ ] 甲 @2030-11-26", indent: 0, done: false, title: "甲", due: "2030-11-26" },
     { ...base, line: "  - [x] 乙", indent: 2, done: true, title: "乙", due: null, parent: "甲" },
