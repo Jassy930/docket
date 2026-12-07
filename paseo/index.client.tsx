@@ -1,6 +1,6 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { ItemsScreen } from "./client/items";
+import { ItemsPanel, ItemsScreen } from "./client/items";
 
 function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
   return (
@@ -14,6 +14,7 @@ function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
 
 export default function contribute(client: PluginClientContext) {
   client.addScreen({ id: "items", title: "Docket", Component: ItemsScreen });
+  client.addWorkspacePanel({ id: "items", title: "Docket", icon: "ListChecks", locations: ["explorer"], Component: ItemsPanel });
   client.addSidebarHeaderItem({ id: "items", title: "Docket", Component: ItemsLink });
   return () => {};
 }

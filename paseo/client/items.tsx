@@ -1,57 +1,78 @@
-import { type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
+import { type PluginHostProps, type PluginWorkspacePanelProps, useRpc, useSubscription, useWorkspace } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { listItems } from "../shared/items";
+import { type Item, itemsChanged, listItems } from "../shared/items";
+import { ItemRow } from "./item-row";
 
-export function ItemsScreen({ theme: { colors }, layout, host }: PluginScreenProps) {
+const filters = {
+  今天: (item: Item) => item.isDue,
+  未完成: (item: Item) => !item.done,
+  全部: (_item: Item) => true,
+  已完成: (item: Item) => item.done,
+};
+type Filter = keyof typeof filters;
+
+export function ItemsPanel(props: PluginWorkspacePanelProps) {
+  const project = useWorkspace(props.workspaceId, workspace => workspace.projectDisplayName);
+  return <ItemsScreen {...props} project={project ?? undefined} />;
+}
+
+export function ItemsScreen({ theme: { colors }, layout, host, project }: PluginHostProps & { project?: string }) {
+  const [filter, setFilter] = useState<Filter>("未完成");
+  const [grouped, setGrouped] = useState(true);
   const readItems = useRpc(listItems);
   const query = useQuery({
-    queryKey: ["docket", host.id, "list-items"],
-    queryFn: () => readItems({}),
+    queryKey: ["docket", host.id, "list-items", project],
+    queryFn: () => readItems(project ? { project } : {}),
     retry: false,
   });
-  const groups = query.data;
-  const padding = layout.compact ? 12 : 24;
-  const muted = { color: colors.foregroundMuted };
-  const total = groups?.reduce((count, group) => count + group.items.length, 0);
+  const subscription = useSubscription(itemsChanged, {}, () => { void query.refetch(); });
+  const groups = query.data ?? [];
+  const all = groups.flatMap(group => group.items);
+  const visible = groups.map(group => ({
+    ...group,
+    open: group.items.filter(filters.未完成).length,
+    items: group.items.filter(filters[filter]),
+  })).filter(group => group.items.length > 0);
+  const padding = layout.compact ? 10 : 16;
+  const muted = colors.foregroundMuted;
+  const controls = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 } as const;
+  const button = { paddingHorizontal: 7, paddingVertical: 5, borderRadius: 5 };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      <View style={{ paddingHorizontal: padding, paddingVertical: 10, flexDirection: "row",
-        alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderColor: colors.border }}>
-        <Text style={muted}>{query.isError ? "读取失败" : groups ? `${groups.length} 个文件 · ${total} 条事项` : "正在读取…"}</Text>
-        <Pressable accessibilityRole="button" disabled={query.isFetching} onPress={() => query.refetch()}
-          style={{ paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface2, borderRadius: 6 }}>
-          <Text style={{ color: colors.foreground }}>{query.isFetching ? "刷新中…" : "刷新"}</Text>
-        </Pressable>
+      <View style={{ paddingHorizontal: padding, paddingVertical: 8, gap: 6, borderBottomWidth: 1, borderColor: colors.border }}>
+        <View style={{ ...controls, justifyContent: "space-between" }}>
+          <Text style={{ color: muted }}>{query.isError ? "读取失败" : query.data ? `${groups.length} 个文件 · ${all.length} 条事项` : "正在读取…"}</Text>
+          <Pressable accessibilityRole="button" disabled={query.isFetching} onPress={() => query.refetch()} style={button}>
+            <Text style={{ color: colors.accent }}>{query.isFetching ? "刷新中…" : "刷新"}</Text>
+          </Pressable>
+        </View>
+        <View style={controls}>
+          {(Object.keys(filters) as Filter[]).map(name => (
+            <Pressable key={name} accessibilityRole="button" accessibilityState={{ selected: name === filter }}
+              onPress={() => setFilter(name)} style={{ ...button, backgroundColor: name === filter ? colors.accent : colors.surface2 }}>
+              <Text style={{ color: name === filter ? colors.accentForeground : muted }}>{name} {all.filter(filters[name]).length}</Text>
+            </Pressable>
+          ))}
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: grouped }} onPress={() => setGrouped(!grouped)}
+            style={{ ...button, backgroundColor: grouped ? colors.surface2 : colors.surface0 }}>
+            <Text style={{ color: grouped ? colors.accent : muted }}>分组</Text>
+          </Pressable>
+        </View>
       </View>
-      <ScrollView contentContainerStyle={{ padding, gap: 24 }}>
+      <ScrollView contentContainerStyle={{ padding, gap: grouped ? 14 : 0 }}>
+        {subscription.status === "error" && <Text selectable style={{ color: colors.statusDanger }}>自动刷新失败 · {subscription.error.message}</Text>}
         {query.isError ? <Text selectable style={{ color: colors.statusDanger }}>{query.error.message}</Text>
-          : groups?.length === 0 ? <Text style={muted}>目录中没有 Markdown 文件。</Text>
-          : groups?.map(({ file, items }) => (
-            <View key={file} style={{ gap: 4 }}>
-              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8,
-                borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 6 }}>
-                <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: "600", fontSize: 17 }}>{file}</Text>
-                <Text style={muted}>{items.length} 条</Text>
-              </View>
-              {items.map((item, index) => {
-                const meta = [
-                  ...item.tags.map(tag => `#${tag}`),
-                  item.due && `截止 ${item.due}`,
-                  item.agent && `agent:${item.agent}`,
-                ].filter(Boolean).join("   ");
-                return (
-                  <View key={index} style={{ marginLeft: Math.min(item.indent * 6, 48), flexDirection: "row", gap: 8, paddingVertical: 4 }}>
-                    <Text accessibilityLabel={item.done ? "已完成" : "未完成"} style={{ color: item.done ? colors.statusSuccess : colors.foregroundMuted }}>
-                      {item.done ? "☑" : "☐"}
-                    </Text>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text selectable style={{ color: item.done ? colors.foregroundMuted : colors.foreground }}>{item.title}</Text>
-                      {!!meta && <Text selectable style={{ ...muted, fontSize: 12 }}>{meta}</Text>}
-                    </View>
-                  </View>
-                );
-              })}
+          : query.data && visible.length === 0 ? <Text style={{ color: muted }}>{groups.length ? "没有符合筛选的事项。" : "目录中没有 Markdown 文件。"}</Text>
+          : visible.map(({ file, open, items }) => (
+            <View key={file}>
+              {grouped && <View style={{ ...controls, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 4 }}>
+                <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: "600" }}>{file}</Text>
+                <Text style={{ color: muted }}>{open} 条未完成</Text>
+              </View>}
+              {items.map(item => <ItemRow key={item.key} item={item} colors={colors} file={grouped ? undefined : file} />)}
             </View>
           ))}
       </ScrollView>

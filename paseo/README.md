@@ -1,6 +1,8 @@
 # Docket 的 Paseo 事项列表
 
-在侧栏打开“Docket”，按 Markdown 文件查看 Herdr 清单。刷新会从 docket 数据目录读取 `config.json`，再读取事项目录中的顶层文件。默认数据目录为 `~/.config/docket`，可用 `DOCKET_HOME` 指定。与面板共用数据时，给 Paseo 服务进程设置相同的环境变量。插件只读，包含子事项和已勾选事项。
+从侧栏打开“Docket”全屏列表，或在工作区的 Explorer 打开同名面板。面板优先显示当前项目。列表默认按文件分组并显示未完成事项，可切换到今天（含逾期）、全部或已完成。点开详情可读到引用的指令和分类对话，待验收事项会自动展开。
+
+插件只读。它从 Docket 数据目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化，也可手动刷新。默认数据目录为 `~/.config/docket`，可用 `DOCKET_HOME` 指定。与 Herdr 面板共用数据时，给 Paseo 服务进程设置相同的环境变量。
 
 在包含 `mods/docket/` 的完整仓库中，从 `paseo/` 目录运行：
 
