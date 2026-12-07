@@ -4,7 +4,7 @@
 
 A Herdr sidebar with one Markdown task file per project. Add a task while you work, dispatch it to an installed agent, and review its result in the same window. Open **Progress** to see which tasks depend on each other and which need your attention.
 
-![Herdr Tasks with demo data](preview.png)
+![Four demo projects in Herdr, with the agent list on the left, project progress and task dependencies in the center, and the Docket sidebar on the right](preview.png)
 
 ## How tasks work
 
@@ -12,6 +12,8 @@ A Herdr sidebar with one Markdown task file per project. Add a task while you wo
 - **Ownership.** A leader coordinates one project's tasks. An optional liaison records user decisions. A hub can receive reports when a project has no leader. Dispatch gives each worker its task and reporting rules. The optional skill lets you say “remember this” to an agent that supports skills.
 - **Review.** Confirm a task to release it for dispatch. Workers report results to their owner. Accept the result in the panel, request changes, or leave a comment. Replies and decisions stay with the task.
 - **Automatic cleanup.** At startup and after midnight, the sidebar closes eligible managed tabs whose work is complete. Set `policy.autoCleanup` to `false` in `config.json` to list candidates in the panel log. The default is `true`. Reload the panel after editing the setting.
+
+![A terminal running offline sync tests beside the Docket sidebar, where the sync contract is ready to accept or send back for changes](preview-sidebar.png)
 
 ## Ask your agent to install it
 
