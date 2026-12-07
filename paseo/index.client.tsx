@@ -1,6 +1,7 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { ItemsPanel, ItemsScreen } from "./client/items";
+import { ProjectsScreen } from "./client/projects";
 
 function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
   return (
@@ -12,9 +13,16 @@ function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
   );
 }
 
+function ProjectsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
+  return <SidebarRow icon="LayoutDashboard" active={currentScreen?.screenId === "projects"}
+    onPress={() => openScreen({ screenId: "projects" })} />;
+}
+
 export default function contribute(client: PluginClientContext) {
   client.addScreen({ id: "items", title: "Docket", Component: ItemsScreen });
   client.addWorkspacePanel({ id: "items", title: "Docket", icon: "ListChecks", locations: ["explorer"], Component: ItemsPanel });
   client.addSidebarHeaderItem({ id: "items", title: "Docket", Component: ItemsLink });
+  client.addScreen({ id: "projects", title: "项目进展", Component: ProjectsScreen });
+  client.addSidebarHeaderItem({ id: "projects", title: "项目进展", Component: ProjectsLink });
   return () => {};
 }

@@ -1,7 +1,7 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
-const item = z.object({
+export const item = z.object({
   key: z.string(),
   title: z.string(),
   done: z.boolean(),

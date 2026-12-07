@@ -21,7 +21,7 @@ async function readConfig() {
   }
 }
 
-function displayItem(item: ReturnType<typeof parseFile>[number], today: string, lang: string): Item {
+export function displayItem(item: ReturnType<typeof parseFile>[number], today: string, lang: string): Item {
   const { title, done, indent, detail, prompt, thread, comments, flags, tags, due, agent } = item;
   const date = due ? dueLabel(due, today, lang) : null;
   return {
@@ -39,7 +39,7 @@ function displayItem(item: ReturnType<typeof parseFile>[number], today: string, 
   };
 }
 
-export async function readGroups({ project }: RpcInput<typeof listItems> = {}) {
+export async function readItemFiles(project?: string) {
   const { dir, lang } = await readConfig();
   const today = ymd(new Date());
   try {
@@ -49,14 +49,19 @@ export async function readGroups({ project }: RpcInput<typeof listItems> = {}) {
       .sort();
     const current = project ? files.indexOf(projectFile(project)) : -1;
     if (current > 0) files.unshift(...files.splice(current, 1));
-    return await Promise.all(files.map(async file => {
+    const groups = await Promise.all(files.map(async file => {
       const text = await readFile(join(dir, file), "utf8");
-      const items = parseFile(file, text).map(item => displayItem(item, today, lang));
-      return { file, items };
+      return { file, items: parseFile(file, text) };
     }));
+    return { groups, today, lang };
   } catch (error) {
     throw new Error(`无法读取事项目录 ${dir}（${error instanceof Error ? error.message : error}）`);
   }
+}
+
+export async function readGroups({ project }: RpcInput<typeof listItems> = {}) {
+  const { groups, today, lang } = await readItemFiles(project);
+  return groups.map(({ file, items }) => ({ file, items: items.map(item => displayItem(item, today, lang)) }));
 }
 
 export async function watchItems(_: unknown, { push, signal }: PluginSubscriptionContext<SubscriptionEvent<typeof itemsChanged>>) {
