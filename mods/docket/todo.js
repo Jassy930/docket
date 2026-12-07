@@ -233,7 +233,7 @@ export function addPromptLine(text, line, nth, note) {
   return lines.join("\n");
 }
 
-// 归档：已完成的顶层事项（连同子事项、详情、prompt），完成超过 days 天就移出。
+// 归档：顶层事项完成满 days 天且所有子事项均已勾选，才连同详情和 prompt 移出。
 // 没有 done: 的已完成事项（agent 直接改文件勾掉的）先补记今天，从今天起算。
 // 返回 { text: 留下的内容, moved: { "年-月": "移走的行\n..." } }。
 export const neededIds = (items) => new Set(items.filter((it) => !it.done).flatMap((it) => it.deps));
@@ -249,9 +249,10 @@ export function archive(text, today, days = 3, needed = neededIds(parse(text))) 
     const block = lines.slice(i, end);
     const at = DONE.exec(block[0])?.[1];
     if (!at) block[0] += ` done:${today}`;
+    const hasOpenChild = block.some((line) => ITEM.exec(line)?.[2] === " ");
     // 块里任何一行（包括子事项）的 id 还被未完成事项依赖，整块都留下。
     const ids = block.map((l) => ID.exec(l)?.[1]).filter(Boolean);
-    if (at && !ids.some((x) => needed.has(x)) && (Date.parse(today) - Date.parse(at)) / 86400000 >= days) {
+    if (at && !hasOpenChild && !ids.some((x) => needed.has(x)) && (Date.parse(today) - Date.parse(at)) / 86400000 >= days) {
       const month = at.slice(0, 7);
       moved[month] = (moved[month] ?? "") + block.join("\n") + "\n";
     } else keep.push(...block);

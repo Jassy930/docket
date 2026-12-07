@@ -8,8 +8,8 @@ import { archivedAgents, assessTab } from "../bin/cleanup.js";
 
 const worker = { address: "demo-first", state: "live", status: { state: "done" }, labels: { "todo.managed": "1" } };
 const yesterday = "- [x] 上月完成 agent:demo-first done:2030-11-30";
-function assess(text, sessions = [worker], space = "项目", archived = []) {
-  return assessTab(space, sessions, parse(text), new Set(archived), "2030-12-01", "示例中枢");
+function assess(text, sessions = [worker], space = "项目", archived = new Map()) {
+  return assessTab(space, sessions, parse(text), archived, "2030-12-01", "示例中枢");
 }
 
 test("只认受管标签、非保护角色和已知的 done / idle 状态", () => {
@@ -25,8 +25,9 @@ test("按本地日历跨月判断，每一条当前引用都要满足，归档�
   assert.equal(assess(yesterday).eligible, true);
   for (const date of ["2030-12-01", "2030-12-02", "2030-11-31", ""])
     assert.equal(assess(`${yesterday}\n- [x] 另一项 agent:demo-first done:${date}`).eligible, false);
-  assert.equal(assess(`${yesterday}\n  - [ ] 子事项 agent:demo-first`, [worker], "项目", ["demo-first"]).eligible, false);
-  assert.equal(assess("", [worker], "项目", ["demo-first"]).eligible, true);
+  const archived = new Map([[worker.address, parse(yesterday)]]);
+  assert.equal(assess(`${yesterday}\n  - [ ] 子事项 agent:demo-first`, [worker], "项目", archived).eligible, false);
+  assert.equal(assess("", [worker], "项目", archived).eligible, true);
   assert.equal(assess("").terminals[0].skip, "找不到引用事项");
 });
 
@@ -39,6 +40,27 @@ test("一个 tab 的全部终端都通过才关闭", () => {
   assert.equal(assess(text, []).eligible, false);
 });
 
+test("cleanup 保留被归档中未勾选的子项引用的终端", () => {
+  const dir = mkdtempSync(join(tmpdir(), "todo-archive-"));
+  try {
+    const parent = { ...worker, address: "demo-parent" };
+    writeFileSync(join(dir, "2030-11.md"), [
+      "- [x] 父项 agent:demo-parent",
+      "  - [ ] 待验收子项 agent:demo-first",
+      "  - [x] 完成的子项 agent:demo-first",
+    ].join("\n"));
+    const archived = archivedAgents(dir);
+    for (const active of ["", yesterday]) {
+      const tab = assessTab("项目", [worker, parent], parse(active), archived, "2030-12-01", "示例中枢");
+      assert.equal(tab.eligible, false);
+      assert.equal(tab.terminals[0].skip, "未完成：待验收子项");
+      assert.ok(tab.terminals[1].ready);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("递归读取各项目同月归档的 agent 引用，忽略非 Markdown 文件", () => {
   const dir = mkdtempSync(join(tmpdir(), "todo-archive-"));
   try {
@@ -47,7 +69,7 @@ test("递归读取各项目同月归档的 agent 引用，忽略非 Markdown 文
       writeFileSync(join(dir, group, "2030-11.md"), "- [x] Parent\n  - [x] Child agent:" + group + "\n");
     }
     writeFileSync(join(dir, "library", "notes.txt"), "- [x] Ignored agent:other\n");
-    assert.deepEqual(archivedAgents(dir), new Set(["library", "_inbox"]));
+    assert.deepEqual(new Set(archivedAgents(dir).keys()), new Set(["library", "_inbox"]));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

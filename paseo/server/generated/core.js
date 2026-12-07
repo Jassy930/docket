@@ -659,8 +659,9 @@ function archive(text, today, days = 3, needed = neededIds(parse(text))) {
     const at = DONE.exec(block[0])?.[1];
     if (!at)
       block[0] += ` done:${today}`;
+    const hasOpenChild = block.some((line) => ITEM.exec(line)?.[2] === " ");
     const ids = block.map((l) => ID.exec(l)?.[1]).filter(Boolean);
-    if (at && !ids.some((x) => needed.has(x)) && (Date.parse(today) - Date.parse(at)) / 86400000 >= days) {
+    if (at && !hasOpenChild && !ids.some((x) => needed.has(x)) && (Date.parse(today) - Date.parse(at)) / 86400000 >= days) {
       const month = at.slice(0, 7);
       moved[month] = (moved[month] ?? "") + block.join(`
 `) + `
