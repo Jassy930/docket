@@ -1,0 +1,1013 @@
+// ../mods/docket/i18n.js
+var protocol = {
+  zh: {
+    tags: { approval: "待确认", intervention: "介入", acceptance: "待验收", research: "调研", hub: "hub" },
+    kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", reply: "回复" },
+    roles: { pending: "待处理", resolved: "已处理", user: "用户", leader: "leader" },
+    events: {
+      confirm: "用户在面板确认了",
+      accept: "用户验收通过",
+      reject: "用户打回了",
+      decision: "用户拍板了",
+      comment: "用户评论了"
+    },
+    open: "（",
+    close: "）",
+    comma: "，",
+    colon: "："
+  },
+  en: {
+    tags: { approval: "to-confirm", intervention: "needs-you", acceptance: "to-accept", research: "survey", hub: "hub" },
+    kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", reply: "Reply" },
+    roles: { pending: "pending", resolved: "resolved", user: "user", leader: "leader" },
+    events: {
+      confirm: "The user confirmed",
+      accept: "The user accepted",
+      reject: "The user sent back",
+      decision: "The user decided on",
+      comment: "The user commented on"
+    },
+    open: " (",
+    close: ")",
+    comma: ", ",
+    colon: ": "
+  }
+};
+var { tags, kinds, roles } = protocol.zh;
+var tagKeys = new Map(Object.values(protocol).flatMap((p) => Object.entries(p.tags).map(([key, value]) => [value, key])));
+var localTag = (word, lang) => protocol[lang].tags[tagKeys.get(word)] ?? word;
+function promptHeading(lang, kind, date, role) {
+  const p = protocol[lang];
+  const meta = role ? date + p.comma + p.roles[role] : date;
+  return p.kinds[kind] + p.open + meta + p.close;
+}
+function promptLine(lang, kind, date, text, role) {
+  return promptHeading(lang, kind, date, role) + protocol[lang].colon + text;
+}
+function translateMeta(meta, from, to) {
+  if (from === to)
+    return meta;
+  const [date, ...rest] = meta.split(from.comma);
+  return [date, ...rest.map((part) => {
+    const key = Object.keys(from.roles).find((k) => from.roles[k] === part);
+    return key ? to.roles[key] : part;
+  })].join(to.comma);
+}
+function threadEntry(line) {
+  for (const p of Object.values(protocol)) {
+    const start = line.indexOf(p.open);
+    if (start < 0)
+      continue;
+    const kind = Object.keys(kinds).find((k) => line.slice(0, start) === p.kinds[k]);
+    const end = line.indexOf(p.close, start + p.open.length);
+    if (!kind || end < 0 || !line.startsWith(p.colon.trimEnd(), end + p.close.length))
+      continue;
+    const separator = line.startsWith(p.colon, end + p.close.length) ? p.colon : p.colon.trimEnd();
+    return {
+      kind: kinds[kind],
+      meta: translateMeta(line.slice(start + p.open.length, end), p, protocol.zh),
+      text: line.slice(end + p.close.length + separator.length)
+    };
+  }
+  return null;
+}
+function threadHeading(entry, lang) {
+  const key = Object.keys(kinds).find((k) => kinds[k] === entry.kind);
+  return { kind: protocol[lang].kinds[key], meta: translateMeta(entry.meta, protocol.zh, protocol[lang]) };
+}
+function guideSection(lang, file, section) {
+  return lang === "zh" ? `见「${file}」中的“${section}”。` : `See “${section}” in \`${file}\`.`;
+}
+function wakeMessages(lang, leaderGuide, commentTool) {
+  const { events, tags: tags2 } = protocol[lang];
+  const see = (section) => guideSection(lang, leaderGuide, section);
+  if (lang === "zh")
+    return {
+      confirm: (title) => `${events.confirm}：「${title}」。请重读事项并核对确认标签。${see("确认与派发")}`,
+      accept: (title) => `${events.accept}：「${title}」。核对勾选状态，收尾后向用户汇报。${see("验收收尾")}`,
+      reject: (title, note, reason) => `${events.reject}「${title}」，意见：${note}。${reason}。请重读已保存的意见。${see("打回后续办")}`,
+      decision: (title, note) => `${events.decision}「${title}」：${note}。请核对事项中的决定及 #${tags2.intervention} 的状态。${see("用户拍板")}`,
+      comment: (title, note, date, bin, nth, project) => `${events.comment}「${title}」：${note}。请处理${promptHeading(lang, "comment", date, "pending")}，${commentTool ? `再调用 ${commentTool} 工具` : `再运行 bun "${bin}/comment.js" done "<事项当前整行>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<一句话回复>"`}。${see("处理评论")}`
+    };
+  return {
+    confirm: (title) => `${events.confirm} “${title}” in the panel. Reread the item and check its approval tag. ${see("Confirmation and dispatch")}`,
+    accept: (title) => `${events.accept} “${title}”. Verify the checked item and report after wrap-up. ${see("Acceptance and cleanup")}`,
+    reject: (title, note, reason) => `${events.reject} “${title}” for changes: ${note}. ${reason}. Reread the saved feedback. ${see("Requested changes")}`,
+    decision: (title, note) => `${events.decision} “${title}”: ${note}. Check the recorded decision and the #${tags2.intervention} tag. ${see("User decisions")}`,
+    comment: (title, note, date, bin, nth, project) => `${events.comment} “${title}”: ${note}. Address the pending comment (${date}), ${commentTool ? `then call the ${commentTool} tool` : `then run bun "${bin}/comment.js" done "<current full item line>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<one-sentence reply>"`}. ${see("Handling comments")}`
+  };
+}
+var ui = {
+  zh: {
+    tasks: "Docket",
+    newTask: "新建事项",
+    projects: "项目进展",
+    progress: "进展",
+    today: "今天",
+    tomorrow: "明天",
+    open: "未完成",
+    all: "全部",
+    done: "已完成",
+    working: "工作中",
+    blocked: "等你处理",
+    finished: "做完了",
+    idle: "空闲",
+    ended: "已结束",
+    stopped: "停了",
+    error: "出错",
+    addPlaceholder: "新增事项，回车保存（@年-月-日 设截止）",
+    rejectPlaceholder: "打回意见，回车发回原会话",
+    commentPlaceholder: "写评论，回车发给负责的 agent 处理",
+    watchError: "无法监听事项目录",
+    cacheError: "刷新 agent 列表失败",
+    writeError: "事项文件没写进去",
+    fileBusy: "文件正被别处修改，请再试一次",
+    dispatchError: "没派出去",
+    dispatchWarning: "已派发，但有提示",
+    notifyError: "没能通知负责会话",
+    missingItem: "找不到这条事项",
+    rejectLost: "它可能刚被改名或删掉了，意见没有发出（还留在输入框里）",
+    commentLost: "它可能刚被改名或删掉了，评论没有发出（还留在输入框里）",
+    originalEnded: "原会话已经结束",
+    unknownView: "不认识的视图",
+    now: "刚刚",
+    openBoard: "在新 tab 里打开项目进展",
+    unconfigured: "未配置",
+    setupPrompt: (dir) => `请按 ${dir}/SETUP.zh-CN.md 帮我配置 docket。`,
+    renderNeeded: "skill 需要重新渲染",
+    clickToCopy: "点击复制",
+    groupTip: "按 space 分组",
+    group: "分组",
+    firstTask: "还没有事项文件，新增一条就会创建",
+    empty: "没有事项",
+    noSpace: "未关联 space",
+    current: "当前",
+    missing: "找不到",
+    allDone: "全部完成",
+    switchSpace: "切到这个 space",
+    originalSession: " 原会话",
+    newSession: "新会话",
+    noAgents: "暂无可用 agent",
+    resume: "继续",
+    linkOnly: "只关联",
+    collapse: "收起",
+    expand: "展开",
+    commentPendingTip: "评论还没被 agent 处理",
+    promptTip: "看派发时发给 agent 的 prompt",
+    accept: "通过",
+    acceptTip: "勾掉，并请负责会话收尾",
+    cancelReturn: "取消打回",
+    requestChanges: "打回",
+    rejectTip: "写一句意见，发回原会话继续",
+    approve: "确认",
+    switchAgent: "切到这个 agent",
+    missingSpace: "找不到这个 space",
+    dispatch: "交给 agent",
+    commentTip: "评论：发给负责的 agent 处理",
+    deleteTree: "删除（连同子事项）",
+    deleteTask: "删除",
+    allProjects: "显示全部项目",
+    onlyProject: "只看这个项目",
+    selectionLost: "选中的事项已经不在了（可能被改名、删掉或归档了）。在左边重新选一条。",
+    chooseTask: "在左边点一条事项，这里显示它的详情、依赖和操作。",
+    commentButton: "\uD83D\uDCAC 评论",
+    childState: "（按子事项）",
+    details: "现状",
+    conversation: "对话",
+    instructions: "给 agent 的 prompt",
+    escape: "Esc",
+    promptOpen: "prompt ▾",
+    promptClosed: "prompt ▸",
+    liaison: "联络员",
+    noDecisions: (tag) => `没有待拍板的 ${tag} 事项。`,
+    needsLiaison: (tag) => `未配置联络员。请给事项标记 ${tag}，面板会提醒用户`,
+    panelNotifies: (tag) => `未配置联络员。事项已标记 ${tag}，面板会提醒用户。`,
+    archive: "归档",
+    cacheMissing: "缺少 agents.json。请打开一次面板以刷新 agent 列表。可用的 key：无",
+    configRead: (path, err) => `读取 ${path} 失败：${err}`,
+    notesFileAbsolute: "policy.notesFile 必须是绝对路径。",
+    readNotes: (path) => `同时阅读 \`${path}\`。`,
+    noKeys: "无",
+    unavailableAgent: (machine, key, keys) => `机器 ${machine} 上找不到可启动的 agent「${key}」。请打开一次面板以刷新 agent 列表；远程机器请打开对应事项的 ▶ 菜单。可用的 key：${keys}`,
+    agentLimit: (key, count, limit) => `agent「${key}」已达并发上限（${count}/${limit}）`,
+    commandFailed: (cmd, err) => `${cmd} 失败：${err}`,
+    dispatchUsage: '用法：bun bin/dispatch.js "<事项整行原文>" [--nth N] [--space NAME] [--agent key] | --to <终端>',
+    promptUsage: '不再支持 --prompt：把 prompt 写在事项文件中该事项下面的 "> " 引用行，再派发',
+    moveTopOnly: "只能移动顶层事项，子事项请手动处理。",
+    blockMissing: "未找到这条事项及其顶层父项，请重读收件箱后再派发。",
+    moveCopied: (dest, source, reason) => `已复制到 ${dest}，${source} 未删：${reason}`,
+    ambiguousLine: (names) => `多个项目有相同的行（${names}），请加 --space 选择。`,
+    todoFileRemoved: "0.2.0 起改用 todoDir，请移除 todoFile，见 SETUP。",
+    lineMissing: "事项文件里找不到这一行（要整行原文，包括缩进和标记）",
+    alreadyDone: "这条已经完成了",
+    depMissing: (id) => `id:${id}（找不到）`,
+    depsOpen: (list) => `依赖还没完成：${list}。完成后再派发，或者去掉这条的 dep:`,
+    sessionGone: (addr, id) => `终端 ${addr}（会话 ID：${id || "未知"}）没有在岗的前台 agent，未发通知`,
+    wakeFailed: (addr, id, reason) => `唤醒终端 ${addr}（会话 ID：${id || "未知"}）失败：${reason}`,
+    sessionBlocked: (addr) => `会话 ${addr} 正停在对话框上（blocked），先去处理，再发`,
+    sessionSpace: (addr) => `找不到会话 ${addr} 所在的 space`,
+    assigned: (addr) => `已经有 agent ${addr} 在处理这条（要在原会话里继续，用 --to ${addr}）`,
+    spaceRequired: "事项在收件箱，用 --space <项目名> 选择派发项目",
+    unknownSpace: (name) => `找不到 space「${name}」。若项目已改名，请同步重命名事项文件和归档目录。`,
+    noTerminal: (result) => `tab.new 没返回终端：${result}`,
+    labelWarning: (addr, err) => `${addr} 已启动，未能打上 todo.managed=1：${err}`,
+    assignWarning: (addr) => `agent ${addr} 已启动，但没能在事项文件里写上 agent:${addr}（这一行变了），请手动补上`,
+    noPending: "没有待处理的用户评论。",
+    noPendingItem: "这条事项没有待处理的评论",
+    states: { done: "完成", review: tags.acceptance, blocked: "卡住", active: "推进中", paused: "停着", waiting: "等待", todo: "未开始" },
+    overdue: (days) => `逾期 ${days} 天`,
+    minutes: (n) => `${n} 分钟`,
+    hours: (n) => `${n} 小时`,
+    days: (n) => `${n} 天`,
+    originalBlocked: (addr) => `原会话 ${addr} 正停在对话框上`,
+    noOwner: (hub) => `项目负责人和 ${hub} 中带 todo.role=hub 的中枢均未在岗`,
+    notice: (due, title) => `${due ? "到期" : "需要你处理"}：${title}`,
+    noticeCount: (n) => `${n} 项事项需要你看一下`,
+    loadError: (error) => `无法加载事项：${error}`,
+    replyNotice: (title) => `你的评论有回复了：${title}`,
+    replyCount: (n) => `${n} 条评论有回复了`,
+    replyBody: (title, note) => `${title}：${note}`,
+    quickHint: (space) => `回车保存${space ? ` · 写入 ${space}` : ""} · @年-月-日 设截止`,
+    openCount: (n) => `${n} 项未完成`,
+    groupOpen: (n) => `${n} 未完成`,
+    startAgent: (name) => `新开 ${name} 会话来做`,
+    resumeIn: (addr) => `把事项发回 ${addr} 继续推进`,
+    linkAgent: (addr) => `只记下由 ${addr} 负责，不发消息`,
+    pendingCount: (n) => `\uD83D\uDCAC ${n} 待处理`,
+    confirmTip: (tag) => `去掉 #${tag}，允许派发`,
+    completed: (n, total) => `${n}/${total} 完成`,
+    doneCount: (n) => `已完成 ${n} 件`,
+    prerequisites: (met, total) => `前置依赖（${met}/${total} 已完成）`,
+    missingId: (id) => `? 找不到 id:${id}`,
+    dependents: (n) => `被它卡住的（直接 ${n} 项）`,
+    subtasks: (n, total) => `子事项（${n}/${total} 完成）`,
+    mustReview: (tag) => `只有未完成且带 #${tag} 的事项可以通过或打回`,
+    mustConfirm: (tag) => `只有带 #${tag} 的事项可以确认`,
+    mustDecide: (tag) => `这条不带 #${tag}`,
+    dispatchHeld: (tag) => `这条带 #${tag}，用户确认（去掉标签）之后才能派发`,
+    roleMissing: (space, role) => `${space} 没有在岗的 ${role} 会话${role === "liaison" ? "，请用 start-liaison 启动联络员" : ""}`,
+    missingLiaison: (space, tag) => `${space} 没有在岗的联络员（bun bin/decide.js start-liaison <space> 可以启动一个）。事项已经是 #${tag}，面板会提醒用户`,
+    liaisonTask: (space, script, token, tag, role) => `你是 ${space} 项目的联络员。请先读 ${role}，用 bun "${script}" list --space "${token}" 查看本项目的 #${tag} 事项，向用户说明背景、选项和建议。用户决定后，用同一脚本的 answer 命令写回事项。`,
+    askLiaison: (title, script, token, guide) => `新的待拍板事项：「${title}」。请用 bun "${script}" list --space "${token}" 查看事项。${guideSection("zh", guide, "待拍板事项")}`
+  },
+  en: {
+    tasks: "Docket",
+    newTask: "New task",
+    projects: "Project progress",
+    progress: "Progress",
+    today: "Today",
+    tomorrow: "Tomorrow",
+    open: "Open",
+    all: "All",
+    done: "Done",
+    working: "Working",
+    blocked: "Needs attention",
+    finished: "Done",
+    idle: "Idle",
+    ended: "Ended",
+    stopped: "Stopped",
+    error: "Error",
+    addPlaceholder: "Add a task, Enter to save (@YYYY-MM-DD sets a due date)",
+    rejectPlaceholder: "Request changes, Enter to send back",
+    commentPlaceholder: "Write a comment, Enter to send to the owner",
+    watchError: "Could not watch the task directory",
+    cacheError: "Could not refresh the agent list",
+    writeError: "Could not save the task file",
+    fileBusy: "The file changed during editing. Try again.",
+    dispatchError: "Could not dispatch the task",
+    dispatchWarning: "Task dispatched with a warning",
+    notifyError: "Could not notify the owner",
+    missingItem: "Task not found",
+    rejectLost: "The task may have been renamed or deleted. Your feedback is still in the input field.",
+    commentLost: "The task may have been renamed or deleted. Your comment is still in the input field.",
+    originalEnded: "The original session has ended",
+    unknownView: "Unknown view",
+    now: "Just now",
+    openBoard: "Open project progress in a tab",
+    unconfigured: "Not configured",
+    setupPrompt: (dir) => `Please configure docket using ${dir}/SETUP.md.`,
+    renderNeeded: "Render the skill again",
+    clickToCopy: "Click to copy",
+    groupTip: "Group by space",
+    group: "Group",
+    firstTask: "Add the first task to create a task file",
+    empty: "No tasks",
+    noSpace: "No linked space",
+    current: "Current",
+    missing: "Not found",
+    allDone: "All done",
+    switchSpace: "Switch to this space",
+    originalSession: " (original)",
+    newSession: "New",
+    noAgents: "No agents available",
+    resume: "Resume",
+    linkOnly: "Link only",
+    collapse: "Collapse",
+    expand: "Expand",
+    commentPendingTip: "The agent has outstanding comments",
+    promptTip: "Show the prompt sent to the agent",
+    accept: "Accept",
+    acceptTip: "Mark done and ask the owner to wrap up",
+    cancelReturn: "Cancel",
+    requestChanges: "Request changes",
+    rejectTip: "Send feedback to the original session",
+    approve: "Confirm",
+    switchAgent: "Switch to this agent",
+    missingSpace: "Space not found",
+    dispatch: "Assign to agent",
+    commentTip: "Send a comment to the owner",
+    deleteTree: "Delete task and subtasks",
+    deleteTask: "Delete",
+    allProjects: "Show all projects",
+    onlyProject: "Show only this project",
+    selectionLost: "The selected task may have been renamed, deleted or archived. Select another task on the left.",
+    chooseTask: "Select a task on the left to see details, dependencies and actions.",
+    commentButton: "\uD83D\uDCAC Comment",
+    childState: " (from subtasks)",
+    details: "Details",
+    conversation: "Conversation",
+    instructions: "Agent prompt",
+    escape: "Esc",
+    promptOpen: "Prompt ▾",
+    promptClosed: "Prompt ▸",
+    liaison: "Liaison",
+    noDecisions: (tag) => `No tasks awaiting a decision (${tag}).`,
+    needsLiaison: (tag) => `No liaison is configured. Tag the item ${tag} to alert the user in the panel.`,
+    panelNotifies: (tag) => `No liaison is configured. The panel will alert the user about this ${tag} item.`,
+    archive: "Archive",
+    cacheMissing: "Missing agents.json. Open the panel to refresh the agent list. Available keys: none",
+    configRead: (path, err) => `Could not read ${path}: ${err}`,
+    notesFileAbsolute: "policy.notesFile must be an absolute path.",
+    readNotes: (path) => `Also read \`${path}\`.`,
+    noKeys: "none",
+    unavailableAgent: (machine, key, keys) => `Cannot launch agent “${key}” on ${machine}. Open the panel to refresh the agent list. For a remote machine, open that task’s ▶ menu. Available keys: ${keys}`,
+    agentLimit: (key, count, limit) => `Agent “${key}” reached its concurrency limit (${count}/${limit})`,
+    commandFailed: (cmd, err) => `${cmd} failed: ${err}`,
+    dispatchUsage: 'Usage: bun bin/dispatch.js "<full item line>" [--nth N] [--space NAME] [--agent key] | --to <terminal>',
+    promptUsage: "Write the prompt on a quoted line under the item in its task file before dispatching. The --prompt option is no longer supported.",
+    moveTopOnly: "Only top-level tasks can be moved. Move subtasks manually.",
+    blockMissing: "Could not find the item and its top-level block. Reread the inbox before dispatching.",
+    moveCopied: (dest, source, reason) => `Copied to ${dest}. The original remains in ${source}: ${reason}`,
+    ambiguousLine: (names) => `Multiple projects contain this line (${names}). Select one with --space.`,
+    todoFileRemoved: "Since 0.2.0, replace todoFile with todoDir. See SETUP.",
+    lineMissing: "Item line not found in the task files. Include the exact indentation and markers.",
+    alreadyDone: "This task is already complete",
+    depMissing: (id) => `id:${id} (missing)`,
+    depsOpen: (list) => `Unfinished dependencies: ${list}. Complete them or remove the dep: field before dispatching.`,
+    sessionGone: (addr, id) => `No foreground agent in terminal ${addr} (session ID: ${id || "unknown"}). Nothing was sent.`,
+    wakeFailed: (addr, id, reason) => `Could not wake terminal ${addr} (session ID: ${id || "unknown"}): ${reason}`,
+    sessionBlocked: (addr) => `Session ${addr} is blocked at a dialog. Handle it before sending.`,
+    sessionSpace: (addr) => `Could not find the space for session ${addr}`,
+    assigned: (addr) => `Agent ${addr} is already handling this task. Use --to ${addr} to continue the session.`,
+    spaceRequired: "This task is in the inbox. Use --space <name> to choose its project.",
+    unknownSpace: (name) => `Space “${name}” was not found. If it was renamed, rename its task file and archive directory.`,
+    noTerminal: (result) => `tab.new did not return a terminal: ${result}`,
+    labelWarning: (addr, err) => `${addr} started, but labeling it todo.managed=1 failed: ${err}`,
+    assignWarning: (addr) => `Agent ${addr} started, but the item line changed. Add agent:${addr} to its task file manually.`,
+    noPending: "No outstanding user comments.",
+    noPendingItem: "This task has no outstanding comments",
+    states: { done: "Done", review: "Awaiting review", blocked: "Blocked", active: "In progress", paused: "Paused", waiting: "Waiting", todo: "Not started" },
+    overdue: (days) => `${days}d overdue`,
+    minutes: (n) => `${n}m`,
+    hours: (n) => `${n}h`,
+    days: (n) => `${n}d`,
+    originalBlocked: (addr) => `The original session ${addr} is blocked`,
+    noOwner: (hub) => `No active project owner or hub agent labeled todo.role=hub in ${hub}`,
+    notice: (due, title) => `${due ? "Due" : "Needs attention"}: ${title}`,
+    noticeCount: (n) => `Tasks needing attention: ${n}`,
+    loadError: (error) => `Could not load tasks: ${error}`,
+    replyNotice: (title) => `New reply to your comment on ${title}`,
+    replyCount: (n) => `New replies to your comments: ${n}`,
+    replyBody: (title, note) => `${title}: ${note}`,
+    quickHint: (space) => `Enter to save${space ? ` · save to ${space}` : ""} · @YYYY-MM-DD sets a due date`,
+    openCount: (n) => `${n} open`,
+    groupOpen: (n) => `${n} open`,
+    startAgent: (name) => `Start a new ${name} session`,
+    resumeIn: (addr) => `Send the task back to ${addr}`,
+    linkAgent: (addr) => `Assign to ${addr} without sending a message`,
+    pendingCount: (n) => `\uD83D\uDCAC Pending: ${n}`,
+    confirmTip: (tag) => `Remove #${tag} to allow dispatch`,
+    completed: (n, total) => `${n}/${total} done`,
+    doneCount: (n) => `Completed: ${n}`,
+    prerequisites: (met, total) => `Prerequisites (${met}/${total} done)`,
+    missingId: (id) => `? Missing id:${id}`,
+    dependents: (n) => `Direct dependents (${n})`,
+    subtasks: (n, total) => `Subtasks (${n}/${total} done)`,
+    mustReview: (tag) => `Only open tasks tagged #${tag} can be accepted or sent back`,
+    mustConfirm: (tag) => `Only tasks tagged #${tag} can be confirmed`,
+    mustDecide: (tag) => `This task does not have #${tag}`,
+    dispatchHeld: (tag) => `This task has #${tag}. The user must confirm it before dispatch.`,
+    roleMissing: (space, role) => `No active ${role} in ${space}.${role === "liaison" ? " Use start-liaison to start one." : ""}`,
+    missingLiaison: (space, tag) => `No active liaison in ${space}. Use bun bin/decide.js start-liaison <space> to start one. The panel displays the #${tag} item.`,
+    liaisonTask: (space, script, token, tag, role) => `You are the liaison for ${space}. Read ${role} first. Run bun "${script}" list --space "${token}" to review #${tag} items. Explain the context, options and recommendation to the user, then record their decision with the same script's answer command.`,
+    askLiaison: (title, script, token, guide) => `A decision is needed on “${title}”. Run bun "${script}" list --space "${token}" to review the item. ${guideSection("en", guide, "Pending decisions")}`
+  }
+};
+function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool) {
+  const { approval, intervention, acceptance } = protocol[lang].tags;
+  const body = [item.title, item.prompt || item.detail].filter(Boolean).join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
+  if (lang === "zh")
+    return [
+      to ? "接下来请推进这条 todo 事项：" : "",
+      body,
+      `（这是 todo 事项「${item.title}」。`,
+      reportTool ? `完成、卡住或需要用户拍板时，用 ${reportTool} 工具汇报「<事项标题>：<一句话结论或问题>」。` : reportCommand ? `完成、卡住或需要用户拍板时，${reportHost ? `在派发主机 ${reportHost} 上` : ""}用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
+      !reportTool && reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
+      `不要启动其他 agent；不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`
+    ].join("");
+  return [
+    to ? "Continue this task. " : "",
+    body,
+    ` (Task: “${item.title}”. `,
+    reportTool ? `When finished, blocked, or in need of a decision, use the ${reportTool} tool to report "<task title>: <one-sentence outcome or question>". ` : reportCommand ? `When finished, blocked, or in need of a decision, report${reportHost ? ` on the dispatch host ${reportHost}` : ""} using ${reportCommand} "<task title>: <one-sentence outcome or question>". ` : "",
+    !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
+    `Do not start other agents or change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`
+  ].join("");
+}
+
+// ../mods/docket/todo.js
+var ITEM = /^(\s*)- \[([ xX])\] (.*)$/;
+var DUE = /(?:^|\s)@(\d{4}-\d{2}-\d{2})(?=\s|$)/;
+var dueDate = (line) => DUE.exec(line)?.[1] ?? null;
+var AGENT = /(?:^|\s)agent:(\S+)/;
+var DONE = /(?:^|\s)done:(\d{4}-\d{2}-\d{2})(?=\s|$)/;
+var ID = /(?:^|\s)id:(\S+)/;
+var DEP = /(?:^|\s)dep:(\S+)/g;
+var FLAGS = [tags.approval, tags.intervention, tags.acceptance];
+var TAG = /(^|\s)#(?!\d+(?=\s|$))([^\s#]+)(?=\s|$)/g;
+function parse(text, group = null) {
+  const seen = new Map;
+  const items = [];
+  let last = null;
+  const stack = [];
+  for (const line of (text ?? "").split(`
+`)) {
+    const m = ITEM.exec(line);
+    if (!m) {
+      const deeper = last && line.trim() !== "" && /^\s*/.exec(line)[0].length > last.indent;
+      if (!deeper) {
+        last = null;
+        continue;
+      }
+      const txt = line.trim();
+      const key = txt.startsWith(">") ? "prompt" : "detail";
+      const body2 = key === "prompt" ? txt.replace(/^>\s?/, "") : txt;
+      last[key] += (last[key] ? `
+` : "") + body2;
+      const th = key === "prompt" && threadEntry(body2);
+      if (th) {
+        last.thread.push(th);
+        if (th.kind === kinds.comment)
+          last.comments.push({ date: th.meta.split(protocol.zh.comma)[0], done: th.meta.includes(roles.resolved), text: th.text });
+      }
+      continue;
+    }
+    const nth = seen.get(line) ?? 0;
+    seen.set(line, nth + 1);
+    const body = m[3];
+    const labels = [...body.matchAll(TAG)].map((x) => localTag(x[2], "zh"));
+    const title = body.replace(DUE, "").replace(AGENT, "").replace(DONE, "").replace(ID, "").replace(DEP, "").replace(TAG, "$1");
+    while (stack.length && stack.at(-1).indent >= m[1].length)
+      stack.pop();
+    last = {
+      line,
+      nth,
+      indent: m[1].length,
+      done: m[2] !== " ",
+      parent: stack.at(-1)?.title ?? null,
+      title: title.replace(/\s+/g, " ").trim(),
+      detail: "",
+      prompt: "",
+      thread: [],
+      comments: [],
+      due: dueDate(body),
+      doneAt: DONE.exec(body)?.[1] ?? null,
+      id: ID.exec(body)?.[1] ?? null,
+      deps: [...body.matchAll(DEP)].flatMap((x) => x[1].split(",")).filter(Boolean),
+      agent: AGENT.exec(body)?.[1] ?? null,
+      flags: FLAGS.filter((f) => labels.includes(f)),
+      tags: labels.filter((tag) => !FLAGS.includes(tag)),
+      group
+    };
+    items.push(last);
+    stack.push(last);
+  }
+  return items;
+}
+function unmetDeps(items, it) {
+  return it.deps.filter((id) => !items.find((x) => x.id === id)?.done);
+}
+function subProgress(items, i) {
+  let done = 0, total = 0;
+  for (let k = i + 1;k < items.length && items[k].indent > items[i].indent; k++) {
+    total++;
+    if (items[k].done)
+      done++;
+  }
+  return { done, total };
+}
+function depGraph(items) {
+  const byId = new Map;
+  items.forEach((it, i) => it.id && byId.set(it.id, i));
+  const up = items.map((it, i) => it.deps.map((d) => byId.get(d)).filter((k) => k !== undefined && k !== i));
+  const down = items.map(() => []);
+  up.forEach((ks, i) => ks.forEach((k) => down[k].push(i)));
+  return { up, down };
+}
+function reach(edges, i) {
+  const seen = new Set;
+  const stack = [...edges[i]];
+  while (stack.length) {
+    const k = stack.pop();
+    if (k === i || seen.has(k))
+      continue;
+    seen.add(k);
+    stack.push(...edges[k]);
+  }
+  return seen;
+}
+var keyOf = (it) => it.id ? `id:${it.id}` : `${it.group ?? ""}|${it.parent ?? ""}|${it.title}${it.occurrence ? `|${it.occurrence}` : ""}`;
+var RANK = { done: 0, todo: 1, paused: 2, waiting: 3, active: 4, review: 5, blocked: 6 };
+function effectiveStates(items, own) {
+  return items.map((it, i) => {
+    if (it.done)
+      return "done";
+    let best = own[i];
+    for (let k = i + 1;k < items.length && items[k].indent > it.indent; k++)
+      if (!items[k].done && RANK[own[k]] > RANK[best])
+        best = own[k];
+    return best;
+  });
+}
+function progressState(it, agentStatus, unmet) {
+  if (it.done)
+    return "done";
+  if (agentStatus === "blocked" || it.flags.includes(tags.intervention))
+    return "blocked";
+  if (it.flags.includes(tags.acceptance))
+    return "review";
+  if (unmet.length || it.flags.includes(tags.approval))
+    return "waiting";
+  if (agentStatus === "working")
+    return "active";
+  return agentStatus ? "paused" : "todo";
+}
+function ownEnd(lines, i) {
+  const indent = /^\s*/.exec(lines[i])[0].length;
+  let j = i + 1;
+  while (j < lines.length && lines[j].trim() !== "" && !ITEM.test(lines[j]) && /^\s*/.exec(lines[j])[0].length > indent)
+    j++;
+  return j;
+}
+var addComment = (text, line, nth, date, note, lang = "zh") => addPromptLine(text, line, nth, promptLine(lang, "comment", date, note, "pending"));
+function resolveComments(text, line, nth, date, reply, lang = "zh") {
+  const lines = (text ?? "").split(`
+`);
+  const i = locate(lines, line, nth);
+  if (i < 0)
+    return text;
+  const end = ownEnd(lines, i);
+  for (let k = i + 1;k < end; k++) {
+    const quote = /^(\s*>\s?)(.*)$/.exec(lines[k]);
+    const entry = quote && threadEntry(quote[2]);
+    if (entry?.kind !== kinds.comment)
+      continue;
+    const [originalDate, state, extra] = entry.meta.split(protocol.zh.comma);
+    if (state === roles.pending && extra === undefined)
+      lines[k] = quote[1] + promptLine(lang, "comment", originalDate, entry.text, "resolved");
+  }
+  const out = lines.join(`
+`);
+  return reply ? addPromptLine(out, line, nth, promptLine(lang, "reply", date, reply, "leader")) : out;
+}
+var ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+var isDue = (it, today) => !it.done && it.due !== null && it.due <= today;
+function dueLabel(due, today, lang = "zh") {
+  const days = Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
+  if (days < 0)
+    return { text: ui[lang].overdue(-days), level: "overdue" };
+  if (days === 0)
+    return { text: ui[lang].today, level: "today" };
+  return { text: days === 1 ? ui[lang].tomorrow : due.slice(5), level: null };
+}
+var slug = (name) => name.trim().replace(/[\s/\\:*?"<>|]+/g, "-");
+var projectFile = (name) => (name ? slug(name) : "_inbox") + ".md";
+function parseFile(file, text) {
+  const group = file === "_inbox.md" ? null : file.slice(0, -3);
+  const seen = new Map;
+  return parse(text, group).map((it) => {
+    const key = keyOf(it);
+    const occurrence = seen.get(key) ?? 0;
+    seen.set(key, occurrence + 1);
+    return { ...it, file, occurrence };
+  });
+}
+function locate(lines, line, nth) {
+  let i = -1;
+  for (let k = 0;k <= nth; k++) {
+    i = lines.indexOf(line, i + 1);
+    if (i < 0)
+      return -1;
+  }
+  return i;
+}
+function replaceLine(text, line, nth, f) {
+  const lines = (text ?? "").split(`
+`);
+  const i = locate(lines, line, nth);
+  if (i < 0)
+    return text;
+  lines[i] = f(line);
+  return lines.join(`
+`);
+}
+var toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => {
+  const done = /\[[xX]\]/.test(l);
+  let flipped = l.replace(/\[([ xX])\]/, done ? "[ ]" : "[x]").replace(DONE, "");
+  if (!done)
+    flipped = withoutFlag(flipped, tags.acceptance);
+  return !done && today ? `${flipped} done:${today}` : flipped;
+});
+function addPromptLine(text, line, nth, note) {
+  const lines = (text ?? "").split(`
+`);
+  const i = locate(lines, line, nth);
+  if (i < 0)
+    return text;
+  const indent = /^\s*/.exec(line)[0].length;
+  let j = i + 1;
+  while (j < lines.length && lines[j].trim() !== "" && !ITEM.test(lines[j]) && /^\s*/.exec(lines[j])[0].length > indent)
+    j++;
+  lines.splice(j, 0, `${" ".repeat(indent + 2)}> ${note.replace(/\s*\n\s*/g, " ")}`);
+  return lines.join(`
+`);
+}
+var neededIds = (items) => new Set(items.filter((it) => !it.done).flatMap((it) => it.deps));
+function archive(text, today, days = 3, needed = neededIds(parse(text))) {
+  const lines = (text ?? "").split(`
+`);
+  const keep = [];
+  const moved = {};
+  for (let i = 0;i < lines.length; i++) {
+    const m = /^- \[[xX]\] /.exec(lines[i]);
+    if (!m) {
+      keep.push(lines[i]);
+      continue;
+    }
+    const end = blockEnd(lines, i);
+    const block = lines.slice(i, end);
+    const at = DONE.exec(block[0])?.[1];
+    if (!at)
+      block[0] += ` done:${today}`;
+    const ids = block.map((l) => ID.exec(l)?.[1]).filter(Boolean);
+    if (at && !ids.some((x) => needed.has(x)) && (Date.parse(today) - Date.parse(at)) / 86400000 >= days) {
+      const month = at.slice(0, 7);
+      moved[month] = (moved[month] ?? "") + block.join(`
+`) + `
+`;
+    } else
+      keep.push(...block);
+    i = end - 1;
+  }
+  return { text: keep.join(`
+`), moved };
+}
+function blockEnd(lines, i) {
+  const depth = (line) => /^\s*/.exec(line)[0].length;
+  const indent = depth(lines[i]);
+  let end = i + 1;
+  for (let j = end;j < lines.length; j++) {
+    if (!lines[j].trim())
+      continue;
+    if (depth(lines[j]) <= indent)
+      break;
+    end = j + 1;
+  }
+  return end;
+}
+function cutItem(text, line, nth = 0, withParent = false) {
+  const lines = (text ?? "").split(`
+`);
+  const i = locate(lines, line, nth);
+  if (i < 0)
+    return null;
+  let start = i;
+  if (withParent) {
+    while (start > 0 && !/^\S/.test(lines[start]))
+      start--;
+    if (!ITEM.test(lines[start]) || /^\s/.test(lines[start]))
+      return null;
+  }
+  const nthInBlock = lines.slice(start, i).filter((l) => l === line).length;
+  const block = lines.splice(start, blockEnd(lines, start) - start).join(`
+`);
+  return { block, rest: lines.join(`
+`), nthInBlock };
+}
+var remove = (text, line, nth = 0) => cutItem(text, line, nth)?.rest ?? text;
+var withoutFlag = (line, flag) => line.replace(TAG, (match, space, word) => localTag(word, "zh") === localTag(flag, "zh") ? "" : match);
+var unflag = (text, line, nth, flag) => replaceLine(text, line, nth, (l) => withoutFlag(l, flag));
+var setAgent = (text, line, nth, addr) => replaceLine(text, line, nth, (l) => AGENT.test(l) ? l.replace(/agent:\S+/, `agent:${addr}`) : `${l} agent:${addr}`);
+function add(text, title, lang = "zh") {
+  const t = text ?? "";
+  const localized = title.replace(TAG, (_, space, word) => space + "#" + localTag(word, lang));
+  return t + (t && !t.endsWith(`
+`) ? `
+` : "") + `- [ ] ${localized}
+`;
+}
+// ../mods/docket/bin/actions.js
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join as join2, resolve as resolve2 } from "node:path";
+// ../mods/docket/mod.json
+var mod_default = {
+  version: "0.3.0",
+  place: "right",
+  size: 320,
+  title: "Docket",
+  overlay: {
+    kind: "dialog",
+    width: 440
+  },
+  palette: [
+    {
+      title: "新建事项 / New task",
+      command: "mod.open",
+      args: {
+        name: "docket"
+      },
+      words: "todo new task 待办 事项 新增"
+    },
+    {
+      title: "项目进展 / Project progress",
+      command: "tab.new",
+      args: {
+        mod: "docket",
+        props: {
+          view: "projects"
+        },
+        name: "项目进展 / Project progress"
+      },
+      words: "todo project progress dependencies 待办 事项 项目 进展 依赖"
+    }
+  ]
+};
+
+// ../mods/docket/bin/data-home.js
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+function expandHome(path) {
+  if (path === "~")
+    return homedir();
+  return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+}
+function resolveDataHome() {
+  const override = process.env.DOCKET_HOME || process.env.HERDR_TODO_HOME;
+  if (override)
+    return resolve(expandHome(override));
+  const config = join(homedir(), ".config");
+  const current = join(config, "docket");
+  const legacy = join(config, "herdr-todo");
+  if (!existsSync(current) && statSync(legacy, { throwIfNoEntry: false })?.isDirectory())
+    return legacy;
+  return current;
+}
+if (false)
+  ;
+
+// ../mods/docket/bin/actions.js
+var language = (value) => (value ?? process.env.LANG ?? "").startsWith("zh") ? "zh" : "en";
+function readJson(path, lang = language()) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT")
+      return null;
+    throw new Error(ui[lang].configRead(path, err.message));
+  }
+}
+function loadConfig(home, { create = false } = {}) {
+  const saved = readJson(join2(home, "config.json"));
+  const lang = language(saved?.lang);
+  if (saved && Object.hasOwn(saved, "todoFile"))
+    throw Error(ui[lang].todoFileRemoved);
+  const todoDir = resolve2(home, expandHome(saved?.todoDir ?? "todo"));
+  if (create)
+    mkdirSync(todoDir, { recursive: true });
+  const agents = {};
+  const defaults = { claude: { app: "claude-code" }, antigravity: { taskArg: ["-i"] } };
+  for (const key of new Set([...Object.keys(defaults), ...Object.keys(saved?.agents ?? {})])) {
+    agents[key] = { app: key, extraArgs: [], taskArg: null, ...defaults[key], ...saved?.agents?.[key] };
+  }
+  return {
+    version: saved?.version ?? 1,
+    lang,
+    todoDir,
+    hubSpace: saved?.hubSpace ?? "todo-hub",
+    agents,
+    policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", notesFile: null, autoCleanup: true, ...saved?.policy },
+    configured: saved !== null
+  };
+}
+function listFiles({ todoDir }) {
+  return readdirSync(todoDir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name).sort();
+}
+function loadItems(config) {
+  return listFiles(config).flatMap((file) => parseFile(file, readFileSync(join2(config.todoDir, file), "utf8")));
+}
+function findItem(items, line, nth = 0, space, lang = language()) {
+  const sameLine = items.filter((it) => it.line === line);
+  const matches = sameLine.filter((it) => it.nth === nth && (!space || it.file === projectFile(space)));
+  if (matches.length === 1)
+    return matches[0];
+  const projects = (rows) => [...new Set(rows.map((it) => it.file.slice(0, -3)))].join(", ");
+  if (matches.length > 1)
+    throw Error(ui[lang].ambiguousLine(projects(matches)));
+  throw Error(ui[lang].lineMissing + (sameLine.length ? " (" + projects(sameLine) + ", --nth)" : ""));
+}
+function checkAction(cmd, it, lang = "zh") {
+  if ((cmd === "accept" || cmd === "reject") && (it.done || !it.flags.includes(tags.acceptance)))
+    throw new Error(ui[lang].mustReview(protocol[lang].tags.acceptance));
+  if (cmd === "confirm" && !it.flags.includes(tags.approval))
+    throw new Error(ui[lang].mustConfirm(protocol[lang].tags.approval));
+}
+async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
+  const path = join2(todoDir, selected.file);
+  for (let i = 0;i < 3; i++) {
+    const cur = await readFile(path, "utf8");
+    const items = parseFile(selected.file, cur);
+    const it = findItem(items, selected.line, selected.nth, null, lang);
+    checkAction(cmd, it, lang);
+    const { line, nth } = it;
+    let next;
+    switch (cmd) {
+      case "accept":
+        next = toggle(cur, line, nth, date);
+        break;
+      case "confirm":
+        next = unflag(cur, line, nth, tags.approval);
+        break;
+      case "comment":
+        next = addComment(cur, line, nth, date, note, lang);
+        break;
+      case "reject":
+        next = addPromptLine(cur, line, nth, promptLine(lang, "feedback", date, note));
+        next = unflag(next, line, nth, tags.acceptance);
+        break;
+    }
+    if (await readFile(path, "utf8") !== cur)
+      continue;
+    await writeFile(path, next);
+    return { it: cmd === "reject" ? parseFile(it.file, next)[items.indexOf(it)] : it, date };
+  }
+  throw new Error("事项文件一直在被改，本次没有写入，请稍后重试");
+}
+async function answerDecision(config, it, decision, date) {
+  const { line, nth } = it;
+  if (!it.flags.includes(tags.intervention))
+    throw Error(ui[config.lang].mustDecide(protocol[config.lang].tags.intervention));
+  if (!decision)
+    throw Error("answer 要带上决定的内容");
+  const path = join2(config.todoDir, it.file);
+  const note = promptLine(config.lang, "decision", date, decision, "user");
+  for (let i = 0;i < 3; i++) {
+    const cur = await readFile(path, "utf8");
+    if (!parse(cur).some((x) => x.line === line && x.nth === nth))
+      throw Error("这一行刚被改过或删掉了，决定没有写回。请重新 list 后再试");
+    const next = unflag(addPromptLine(cur, line, nth, note), line, nth, tags.intervention);
+    if (await readFile(path, "utf8") !== cur)
+      continue;
+    await writeFile(path, next);
+    return;
+  }
+  throw Error("事项文件一直在被改，决定没有写回，请稍后重试");
+}
+async function resolveComment({ todoDir, lang }, selected, reply, date) {
+  const { line, nth } = selected;
+  const path = join2(todoDir, selected.file);
+  for (let i = 0;i < 3; i++) {
+    const cur = await readFile(path, "utf8");
+    const it = parse(cur).find((x) => x.line === line && x.nth === nth);
+    if (!it)
+      throw Error(ui[lang].lineMissing);
+    if (!it.comments.some((c) => !c.done))
+      throw Error(ui[lang].noPendingItem);
+    const next = resolveComments(cur, line, nth, date, reply.replace(/\s*\n\s*/g, " "), lang);
+    if (await readFile(path, "utf8") !== cur)
+      continue;
+    await writeFile(path, next);
+    return { resolved: it.comments.filter((c) => !c.done).length, item: it.title };
+  }
+  throw Error("事项文件一直在被改，没写进去，请稍后重试");
+}
+function checkDispatch(items, item, lang) {
+  const words = ui[lang];
+  const fail = (message, exitCode) => {
+    throw Object.assign(new Error(message), { exitCode });
+  };
+  if (item.done)
+    fail(words.alreadyDone, 1);
+  if (item.flags.includes(tags.approval))
+    fail(words.dispatchHeld(protocol[lang].tags.approval), 3);
+  const unmet = unmetDeps(items, item);
+  if (unmet.length)
+    fail(words.depsOpen(unmet.map((id) => {
+      const dep = items.find((x) => x.id === id);
+      return dep ? `${dep.title} (id:${id})` : words.depMissing(id);
+    }).join(lang === "zh" ? "、" : ", ")), 5);
+}
+async function assignAgent(config, item, line, ref) {
+  const path = join2(config.todoDir, item.file);
+  let wrote = false;
+  for (let i = 0;i < 3 && !wrote; i++) {
+    const cur = await readFile(path, "utf8");
+    const next = setAgent(cur, line, item.nth, ref);
+    if (next === cur) {
+      wrote = line.includes(`agent:${ref}`) && cur.split(`
+`).filter((l) => l === line).length > item.nth;
+      break;
+    }
+    if (await readFile(path, "utf8") !== cur)
+      continue;
+    await writeFile(path, next);
+    wrote = true;
+  }
+  return wrote;
+}
+function roleValues(config, bin) {
+  const { lang } = config;
+  const home = resolveDataHome();
+  const { tags: tags2, events } = protocol[lang];
+  return {
+    BIN: bin.replaceAll("'", "'\\''"),
+    TODO_DIR: config.todoDir,
+    CONFIG: join2(home, "config.json"),
+    SKILL_DIR: join2(home, "skill"),
+    HUB_SPACE: config.hubSpace,
+    VERSION: mod_default.version,
+    ...Object.fromEntries(Object.entries(tags2).map(([k, v]) => [`TAG_${k}`, "#" + v])),
+    ...Object.fromEntries(Object.entries(events).map(([k, v]) => [`EVENT_${k}`, v])),
+    DECISION_LINE: promptLine(lang, "decision", "YYYY-MM-DD", "…", "user"),
+    FEEDBACK_LINE: promptLine(lang, "feedback", "YYYY-MM-DD", "…"),
+    COMMENT_LINE: promptLine(lang, "comment", "YYYY-MM-DD", "…", "pending"),
+    RESOLVED_LINE: promptLine(lang, "comment", "YYYY-MM-DD", "…", "resolved"),
+    REPLY_LINE: promptLine(lang, "reply", "YYYY-MM-DD", "…", "leader")
+  };
+}
+export {
+  ymd,
+  writeItem,
+  wakeMessages,
+  unmetDeps,
+  unflag,
+  ui,
+  toggle,
+  threadHeading,
+  threadEntry,
+  tags,
+  subProgress,
+  slug,
+  setAgent,
+  roles,
+  roleValues,
+  resolveDataHome,
+  resolveComments,
+  resolveComment,
+  remove,
+  readJson,
+  reach,
+  protocol,
+  promptLine,
+  projectFile,
+  progressState,
+  parseFile,
+  parse,
+  neededIds,
+  localTag,
+  loadItems,
+  loadConfig,
+  listFiles,
+  language,
+  kinds,
+  keyOf,
+  isDue,
+  findItem,
+  expandHome,
+  effectiveStates,
+  dueLabel,
+  dueDate,
+  dispatchTask,
+  depGraph,
+  cutItem,
+  checkDispatch,
+  checkAction,
+  assignAgent,
+  archive,
+  answerDecision,
+  addPromptLine,
+  addComment,
+  add,
+  FLAGS
+};

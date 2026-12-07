@@ -1,8 +1,9 @@
 {
   "name": "docket-paseo",
   "private": true,
+  "type": "module",
   "scripts": {
-    "build": "bun build build/parser.js --target=node --outfile=server/generated/parser.js",
+    "build": "bun build build/core.js --target=node --outfile=server/generated/core.js",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

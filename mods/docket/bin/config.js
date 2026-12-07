@@ -1,21 +1,12 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ui } from "../i18n.js";
 import { cutItem, parseFile, projectFile } from "../todo.js";
 import manifest from "../mod.json";
-import { resolveDataHome, expandHome } from "./data-home.js";
-
-const language = (value) => (value ?? process.env.LANG ?? "").startsWith("zh") ? "zh" : "en";
-
-function readJson(path, lang = language()) {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw new Error(ui[lang].configRead(path, err.message));
-  }
-}
+import { resolveDataHome } from "./data-home.js";
+import { findItem, language, listFiles, loadConfig, readJson } from "./actions.js";
+export { findItem, listFiles, loadItems } from "./actions.js";
 
 const dataHome = resolveDataHome();
 export const cacheFile = join(dataHome, "agents.json");
@@ -38,45 +29,7 @@ export function skillStatus() {
 }
 
 export function readConfig() {
-  const saved = readJson(configFile);
-  const lang = language(saved?.lang);
-  if (saved && Object.hasOwn(saved, "todoFile")) throw Error(ui[lang].todoFileRemoved);
-  const todoDir = resolve(dataHome, expandHome(saved?.todoDir ?? "todo"));
-  mkdirSync(todoDir, { recursive: true });
-  const agents = {};
-  const defaults = { claude: { app: "claude-code" }, antigravity: { taskArg: ["-i"] } };
-  for (const key of new Set([...Object.keys(defaults), ...Object.keys(saved?.agents ?? {})])) {
-    agents[key] = { app: key, extraArgs: [], taskArg: null, ...defaults[key], ...saved?.agents?.[key] };
-  }
-
-  return {
-    version: saved?.version ?? 1,
-    lang,
-    todoDir,
-    hubSpace: saved?.hubSpace ?? "todo-hub",
-    agents,
-    policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", notesFile: null, autoCleanup: true, ...saved?.policy },
-    configured: saved !== null,
-  };
-}
-
-export function listFiles({ todoDir }) {
-  return readdirSync(todoDir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => entry.name).sort();
-}
-
-export function loadItems(config) {
-  return listFiles(config).flatMap((file) => parseFile(file, readFileSync(join(config.todoDir, file), "utf8")));
-}
-
-export function findItem(items, line, nth = 0, space, lang = language()) {
-  const sameLine = items.filter((it) => it.line === line);
-  const matches = sameLine.filter((it) => it.nth === nth && (!space || it.file === projectFile(space)));
-  if (matches.length === 1) return matches[0];
-  const projects = (rows) => [...new Set(rows.map((it) => it.file.slice(0, -3)))].join(", ");
-  if (matches.length > 1) throw Error(ui[lang].ambiguousLine(projects(matches)));
-  throw Error(ui[lang].lineMissing + (sameLine.length ? " (" + projects(sameLine) + ", --nth)" : ""));
+  return loadConfig(dataHome, { create: true });
 }
 
 export function listLocator(items, it) {

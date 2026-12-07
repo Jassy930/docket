@@ -8,13 +8,12 @@
 
 插件只读。它从 Docket 数据目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化，也可手动刷新。默认数据目录为 `~/.config/docket`，可用 `DOCKET_HOME` 指定。与 Herdr 面板共用数据时，给 Paseo 服务进程设置相同的环境变量。
 
-在包含 `mods/docket/` 的完整仓库中，从 `paseo/` 目录运行：
+从仓库的 `paseo/` 目录安装：
 
 ```sh
-bun run build
 paseo plugin install "$PWD"
 ```
 
-构建从同一仓库导入 `parseFile`，生成 Paseo 0.19.1 可加载的服务端模块。修改原解析器后，重新执行 `bun run build` 和 `paseo plugin reload docket`。从 Git 的 `:paseo` 子目录安装时，Paseo 会在宿主上调用 Bun 完成构建。开发时可用 `bun install` 安装类型依赖，再运行 `bun run typecheck`。
+从 Git 的 `:paseo` 子目录安装时，宿主直接加载仓库里的 `server/generated/core.js`。修改 `mods/docket/` 中的共用逻辑后，在完整仓库的 `paseo/` 目录运行 `bun run build`，将更新的产物一起提交。本机开发时可用 `bun install` 安装类型依赖，运行 `bun run typecheck` 检查类型，并用 `paseo plugin reload docket` 重载插件。
 
 卸载命令为 `paseo plugin remove docket`。

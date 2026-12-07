@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 // bun bin/item.js accept|reject|confirm|comment "<整行>" [--nth N] [--space S] [意见或评论]
 // bun bin/item.js accept|reject|confirm|comment --title "<标题关键字>" [--space S] [意见或评论]
-import { join } from "node:path";
-import { parseFile, toggle, unflag, addPromptLine, addComment, projectFile, slug, ymd } from "../todo.js";
-import { tags, protocol, promptLine, wakeMessages, ui } from "../i18n.js";
+import { writeItem } from "./actions.js";
+export { checkAction } from "./actions.js";
+import { projectFile, slug, ymd } from "../todo.js";
+import { wakeMessages, ui } from "../i18n.js";
 import { readConfig, loadItems, findItem, moveItem, leaderGuide } from "./config.js";
 import { findOwner, getAgent, sendToAgent } from "./lead.js";
 
@@ -46,40 +47,6 @@ export function selectItem(items, { line, nth = 0, title, space }, lang = "zh") 
     throw new Error(`标题「${title}」匹配多条，请用整行和 --nth 选择：\n${lines.join("\n")}`);
   }
   return matches[0];
-}
-
-export function checkAction(cmd, it, lang = "zh") {
-  if ((cmd === "accept" || cmd === "reject") && (it.done || !it.flags.includes(tags.acceptance)))
-    throw new Error(ui[lang].mustReview(protocol[lang].tags.acceptance));
-  if (cmd === "confirm" && !it.flags.includes(tags.approval)) throw new Error(ui[lang].mustConfirm(protocol[lang].tags.approval));
-}
-
-async function writeItem(args, selected, { todoDir, lang }) {
-  const path = join(todoDir, selected.file);
-  const { cmd, note } = args;
-  for (let i = 0; i < 3; i++) {
-    const cur = await Bun.file(path).text();
-    const items = parseFile(selected.file, cur);
-    const it = findItem(items, selected.line, selected.nth, null, lang);
-    checkAction(cmd, it, lang);
-    const { line, nth } = it;
-    const date = ymd(new Date());
-    let next;
-    switch (cmd) {
-      case "accept": next = toggle(cur, line, nth, date); break;
-      case "confirm": next = unflag(cur, line, nth, tags.approval); break;
-      case "comment": next = addComment(cur, line, nth, date, note, lang); break;
-      case "reject":
-        next = addPromptLine(cur, line, nth, promptLine(lang, "feedback", date, note));
-        next = unflag(next, line, nth, tags.acceptance);
-        break;
-    }
-    if (await Bun.file(path).text() !== cur) continue;
-    await Bun.write(path, next);
-    // 去标签可能改变同一整行的出现序号，但追加意见不会改变事项的顺序。
-    return { it: cmd === "reject" ? parseFile(it.file, next)[items.indexOf(it)] : it, date };
-  }
-  throw new Error("事项文件一直在被改，本次没有写入，请稍后重试");
 }
 
 function run(...argv) {
@@ -135,7 +102,7 @@ if (import.meta.main) {
       console.log(JSON.stringify({ file: moved.file, line: moved.line, nth: moved.nth }));
       process.exit(0);
     }
-    const { it, date } = await writeItem(args, selected, config);
+    const { it, date } = await writeItem(config, selected, args.cmd, args.note, ymd(new Date()));
     console.log(`「${it.title}」已写入 ${it.file}`);
     console.log(await notify(args.cmd, it, args.note, date, config));
   } catch (err) {

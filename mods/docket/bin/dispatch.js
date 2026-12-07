@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // bun bin/dispatch.js "<事项整行原文>" [--nth N] [--space 名称] [--agent key | --to 终端]
-import { join } from "node:path";
-import { tags, protocol, ui, dispatchTask } from "../i18n.js";
-import { projectFile, setAgent, slug, unmetDeps } from "../todo.js";
+import { assignAgent, checkDispatch } from "./actions.js";
+import { ui, dispatchTask } from "../i18n.js";
+import { projectFile, slug } from "../todo.js";
 import { launchArgs } from "../agents.js";
 import { readConfig, loadItems, findItem, moveItem, readAgentCache, localMachine } from "./config.js";
 import { sendToAgent, getAgent, findLead, findHub, projectFolder } from "./lead.js";
@@ -44,13 +44,8 @@ try {
   }
   item = findItem(items, line, nth, source, config.lang);
 } catch (err) { die(err.message); }
-if (item.done) die(words.alreadyDone);
-if (item.flags.includes(tags.approval)) die(words.dispatchHeld(protocol[config.lang].tags.approval), 3);
-const unmet = unmetDeps(items, item);
-if (unmet.length) die(words.depsOpen(unmet.map((id) => {
-  const dep = items.find((x) => x.id === id);
-  return dep ? `${dep.title} (id:${id})` : words.depMissing(id);
-}).join(config.lang === "zh" ? "、" : ", ")), 5);
+try { checkDispatch(items, item, config.lang); }
+catch (err) { die(err.message, err.exitCode); }
 
 let cache;
 if (!to) {
@@ -107,17 +102,6 @@ if (to) {
   if (tag.exitCode !== 0) console.error("dispatch: " + words.labelWarning(res.terminal, tag.stderr.toString() || tag.stdout.toString()));
 }
 
-// 写回 agent:<终端>。写之前再读一次，文件被面板或别人改过就基于新内容重做；行没了只提示。
-const path = join(config.todoDir, item.file);
-let wrote = false;
-for (let i = 0; i < 3 && !wrote; i++) {
-  const cur = await Bun.file(path).text();
-  const next = setAgent(cur, line, item.nth, res.terminal);
-  // 没变化：要么这一行本来就记着这个会话（续推时常见，算成功），要么这一行没了。
-  if (next === cur) { wrote = line.includes(`agent:${res.terminal}`) && cur.split("\n").filter((l) => l === line).length > item.nth; break; }
-  if ((await Bun.file(path).text()) !== cur) continue;
-  await Bun.write(path, next);
-  wrote = true;
-}
+const wrote = await assignAgent(config, item, line, res.terminal);
 if (!wrote) console.error("dispatch: " + words.assignWarning(res.terminal));
 console.log(JSON.stringify({ terminal: res.terminal, agent: to ? null : agent, continued: Boolean(to), space: space.name, tab: res.tab, reportTo, lead, wrote }));

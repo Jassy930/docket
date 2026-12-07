@@ -3,9 +3,9 @@
 //   bun bin/decide.js ask "<事项整行原文>" [--nth N]          leader 用：通知本项目的联络员
 //   bun bin/decide.js answer "<事项整行原文>" [--nth N] "<决定>"
 //   bun bin/decide.js start-liaison <space>                  在这个 space 里启动配置的联络员并打上 todo.role=liaison
-import { join } from "node:path";
-import { tags, protocol, promptLine, wakeMessages, ui } from "../i18n.js";
-import { parse, unflag, addPromptLine, ymd, projectFile, slug } from "../todo.js";
+import { answerDecision } from "./actions.js";
+import { tags, protocol, wakeMessages, ui } from "../i18n.js";
+import { ymd, projectFile, slug } from "../todo.js";
 import { getAgent, sendToAgent, findRole, projectFolder, findOwner } from "./lead.js";
 import { readAgentCache, readConfig, loadItems, findItem, listLocator, localMachine, leaderGuide, liaisonGuide } from "./config.js";
 import { launchArgs } from "../agents.js";
@@ -82,10 +82,9 @@ if (cmd === "list") {
 if (!line || !["ask", "answer"].includes(cmd)) die("用法：list [--space S] | ask \"<整行>\" [--nth N] | answer \"<整行>\" [--nth N] \"<决定>\" | start-liaison <space>");
 let it;
 try { it = findItem(items, line, nth, onlySpace, config.lang); } catch (err) { die(err.message); }
-const path = join(config.todoDir, it.file);
-if (!it.flags.includes(tags.intervention)) die(words.mustDecide(tag));
 
 if (cmd === "ask") {
+  if (!it.flags.includes(tags.intervention)) die(words.mustDecide(tag));
   if (!config.policy.liaisonAgent) {
     console.log(words.panelNotifies(`#${tag}`));
     process.exit(0);
@@ -98,19 +97,8 @@ if (cmd === "ask") {
   process.exit(0);
 }
 
-// Re-read before writing because the panel may have edited the item.
-if (!decision) die("answer 要带上决定的内容");
-const note = promptLine(config.lang, "decision", ymd(new Date()), decision, "user");
-let wrote = false;
-for (let i = 0; i < 3 && !wrote; i++) {
-  const cur = await Bun.file(path).text();
-  if (!parse(cur).some((x) => x.line === line && x.nth === nth)) die("这一行刚被改过或删掉了，决定没有写回。请重新 list 后再试");
-  const next = unflag(addPromptLine(cur, line, nth, note), line, nth, tags.intervention);
-  if ((await Bun.file(path).text()) !== cur) continue;
-  await Bun.write(path, next);
-  wrote = true;
-}
-if (!wrote) die("事项文件一直在被改，决定没有写回，请稍后重试");
+try { await answerDecision(config, it, decision, ymd(new Date())); }
+catch (err) { die(err.message); }
 const leader = leaderOf(it);
 if (leader) await send(leader, wakeMessages(config.lang, leaderGuide).decision(it.title, decision));
 else console.error(words.noOwner(config.hubSpace));

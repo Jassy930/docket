@@ -1,7 +1,7 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { type ProgressState, states } from "../shared/projects";
 import { displayItem, readItemFiles } from "./items";
-import { depGraph, effectiveStates, progressState, reach, subProgress, unmetDeps } from "./generated/parser.js";
+import { depGraph, effectiveStates, progressState, reach, subProgress, unmetDeps } from "./generated/core.js";
 
 const needsAttention = (state: ProgressState, flags: string[]) =>
   state === "blocked" || state === "review" || flags.includes("待确认");

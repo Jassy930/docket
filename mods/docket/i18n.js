@@ -78,7 +78,7 @@ function guideSection(lang, file, section) {
   return lang === "zh" ? `见「${file}」中的“${section}”。` : `See “${section}” in \`${file}\`.`;
 }
 
-export function wakeMessages(lang, leaderGuide) {
+export function wakeMessages(lang, leaderGuide, commentTool) {
   const { events, tags } = protocol[lang];
   const see = (section) => guideSection(lang, leaderGuide, section);
   if (lang === "zh") return {
@@ -86,14 +86,14 @@ export function wakeMessages(lang, leaderGuide) {
     accept: (title) => `${events.accept}：「${title}」。核对勾选状态，收尾后向用户汇报。${see("验收收尾")}`,
     reject: (title, note, reason) => `${events.reject}「${title}」，意见：${note}。${reason}。请重读已保存的意见。${see("打回后续办")}`,
     decision: (title, note) => `${events.decision}「${title}」：${note}。请核对事项中的决定及 #${tags.intervention} 的状态。${see("用户拍板")}`,
-    comment: (title, note, date, bin, nth, project) => `${events.comment}「${title}」：${note}。请处理${promptHeading(lang, "comment", date, "pending")}，再运行 bun "${bin}/comment.js" done "<事项当前整行>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<一句话回复>"。${see("处理评论")}`,
+    comment: (title, note, date, bin, nth, project) => `${events.comment}「${title}」：${note}。请处理${promptHeading(lang, "comment", date, "pending")}，${commentTool ? `再调用 ${commentTool} 工具` : `再运行 bun "${bin}/comment.js" done "<事项当前整行>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<一句话回复>"`}。${see("处理评论")}`,
   };
   return {
     confirm: (title) => `${events.confirm} “${title}” in the panel. Reread the item and check its approval tag. ${see("Confirmation and dispatch")}`,
     accept: (title) => `${events.accept} “${title}”. Verify the checked item and report after wrap-up. ${see("Acceptance and cleanup")}`,
     reject: (title, note, reason) => `${events.reject} “${title}” for changes: ${note}. ${reason}. Reread the saved feedback. ${see("Requested changes")}`,
     decision: (title, note) => `${events.decision} “${title}”: ${note}. Check the recorded decision and the #${tags.intervention} tag. ${see("User decisions")}`,
-    comment: (title, note, date, bin, nth, project) => `${events.comment} “${title}”: ${note}. Address the pending comment (${date}), then run bun "${bin}/comment.js" done "<current full item line>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<one-sentence reply>". ${see("Handling comments")}`,
+    comment: (title, note, date, bin, nth, project) => `${events.comment} “${title}”: ${note}. Address the pending comment (${date}), ${commentTool ? `then call the ${commentTool} tool` : `then run bun "${bin}/comment.js" done "<current full item line>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<one-sentence reply>"`}. ${see("Handling comments")}`,
   };
 }
 
@@ -404,20 +404,22 @@ export const ui = {
   },
 };
 
-export function dispatchTask(lang, item, to, reportCommand, reportHost) {
+export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
   const body = [item.title, item.prompt || item.detail].filter(Boolean)
     .join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
   if (lang === "zh") return [
     to ? "接下来请推进这条 todo 事项：" : "", body, `（这是 todo 事项「${item.title}」。`,
+    reportTool ? `完成、卡住或需要用户拍板时，用 ${reportTool} 工具汇报「<事项标题>：<一句话结论或问题>」。` :
     reportCommand ? `完成、卡住或需要用户拍板时，${reportHost ? `在派发主机 ${reportHost} 上` : ""}用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
-    reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
+    !reportTool && reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
     `不要启动其他 agent；不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`,
   ].join("");
   return [
     to ? "Continue this task. " : "", body, ` (Task: “${item.title}”. `,
+    reportTool ? `When finished, blocked, or in need of a decision, use the ${reportTool} tool to report "<task title>: <one-sentence outcome or question>". ` :
     reportCommand ? `When finished, blocked, or in need of a decision, report${reportHost ? ` on the dispatch host ${reportHost}` : ""} using ${reportCommand} "<task title>: <one-sentence outcome or question>". ` : "",
-    reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
+    !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
     `Do not start other agents or change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`,
   ].join("");
 }

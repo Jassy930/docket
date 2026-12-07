@@ -1,25 +1,10 @@
-import { readdir, readFile, watch } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { readFile, watch } from "node:fs/promises";
+import { join } from "node:path";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
 import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { Item, itemsChanged, listItems } from "../shared/items";
-import { resolveDataHome, expandHome, parseFile, projectFile, keyOf, dueLabel, isDue,
-  threadEntry, threadHeading, ymd } from "./generated/parser.js";
-
-async function readConfig() {
-  const path = join(resolveDataHome(), "config.json");
-  try {
-    const config = JSON.parse(await readFile(path, "utf8"));
-    if (config === null || typeof config !== "object" || Array.isArray(config))
-      throw new Error("配置应为 JSON 对象");
-    if ("todoFile" in config) throw new Error("旧版 todoFile 配置需要迁移到 todoDir");
-    const dir = config.todoDir ?? "todo";
-    if (typeof dir !== "string" || !dir.trim()) throw new Error("todoDir 应为非空路径");
-    return { dir: resolve(dirname(path), expandHome(dir)), lang: config.lang === "en" ? "en" : "zh" };
-  } catch (error) {
-    throw new Error(`无法读取事项配置 ${path}（${error instanceof Error ? error.message : error}）`);
-  }
-}
+import { resolveDataHome, loadConfig, listFiles, parseFile, projectFile, keyOf, dueLabel, isDue,
+  threadEntry, threadHeading, ymd } from "./generated/core.js";
 
 export function displayItem(item: ReturnType<typeof parseFile>[number], today: string, lang: string): Item {
   const { title, done, indent, detail, prompt, thread, comments, flags, tags, due, agent } = item;
@@ -40,13 +25,11 @@ export function displayItem(item: ReturnType<typeof parseFile>[number], today: s
 }
 
 export async function readItemFiles(project?: string) {
-  const { dir, lang } = await readConfig();
+  const config = loadConfig(resolveDataHome(), { create: false });
+  const { todoDir: dir, lang } = config;
   const today = ymd(new Date());
   try {
-    const files = (await readdir(dir, { withFileTypes: true }))
-      .filter(entry => entry.isFile() && entry.name.endsWith(".md"))
-      .map(entry => entry.name)
-      .sort();
+    const files = listFiles(config);
     const current = project ? files.indexOf(projectFile(project)) : -1;
     if (current > 0) files.unshift(...files.splice(current, 1));
     const groups = await Promise.all(files.map(async file => {
@@ -65,7 +48,7 @@ export async function readGroups({ project }: RpcInput<typeof listItems> = {}) {
 }
 
 export async function watchItems(_: unknown, { push, signal }: PluginSubscriptionContext<SubscriptionEvent<typeof itemsChanged>>) {
-  const { dir } = await readConfig();
+  const { todoDir: dir } = loadConfig(resolveDataHome(), { create: false });
   while (!signal.aborted) {
     // 工作区可能一直打开。服务端跨过午夜时也要更新相对日期。
     const next = new Date();
