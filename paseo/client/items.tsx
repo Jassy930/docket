@@ -14,6 +14,19 @@ const filters = {
 };
 type Filter = keyof typeof filters;
 
+export function useItemGroups(hostId: string, project?: string) {
+  const readItems = useRpc(listItems);
+  const settings = useSettings(dataSettings);
+  const revision = settings.status === "ready" ? settings.revision : undefined;
+  const query = useQuery({
+    queryKey: ["docket", hostId, "list-items", project, revision],
+    queryFn: () => readItems(project ? { project } : {}),
+    retry: false,
+  });
+  const subscription = useSubscription(itemsChanged, { revision }, () => { void query.refetch(); });
+  return { query, subscription, revision };
+}
+
 export function ItemsPanel(props: PluginWorkspacePanelProps) {
   const project = useWorkspace(props.workspaceId, workspace => workspace.projectDisplayName);
   return <ItemsScreen {...props} project={project ?? undefined} />;
@@ -22,16 +35,8 @@ export function ItemsPanel(props: PluginWorkspacePanelProps) {
 export function ItemsScreen({ theme: { colors }, layout, host, project }: PluginHostProps & { project?: string }) {
   const [filter, setFilter] = useState<Filter>("未完成");
   const [grouped, setGrouped] = useState(true);
-  const readItems = useRpc(listItems);
-  const settings = useSettings(dataSettings);
-  const revision = settings.status === "ready" ? settings.revision : undefined;
+  const { query, subscription, revision } = useItemGroups(host.id, project);
   const run = useRpc(actOnItem);
-  const query = useQuery({
-    queryKey: ["docket", host.id, "list-items", project, revision],
-    queryFn: () => readItems(project ? { project } : {}),
-    retry: false,
-  });
-  const subscription = useSubscription(itemsChanged, { revision }, () => { void query.refetch(); });
   const mutation = useMutation({
     mutationFn: ({ input }: { title: string; input: ActionInput }) => run(input),
     onSettled: () => query.refetch(),
@@ -88,7 +93,7 @@ export function ItemsScreen({ theme: { colors }, layout, host, project }: Plugin
                 <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: "600" }}>{file}</Text>
                 <Text style={{ color: muted }}>{open} 条未完成</Text>
               </View>}
-              {items.map(item => <ItemRow key={item.key} item={item} colors={colors} file={file} dir={dir}
+              {items.map(item => <ItemRow key={item.key} scope={[host.id, revision]} item={item} colors={colors} file={file} dir={dir}
                 grouped={grouped} compact={layout.compact} busy={mutation.isPending} submit={(input, onWritten) =>
                   mutation.mutate({ title: item.title, input }, { onSuccess: onWritten })} />)}
             </View>

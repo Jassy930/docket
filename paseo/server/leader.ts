@@ -1,7 +1,8 @@
 import { defineAgentTool, type AgentToolResult, type PluginServerContext } from "@getpaseo/plugin/server";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { appointLeader, listProjectKeys } from "../shared/leader";
-import { assignAgent, checkDispatch, dispatchTask, findItem, leaderEn, leaderZh, listFiles, loadConfig,
+import { assignAgent, attachImage, checkDispatch, dispatchTask, findItem, leaderEn, leaderZh, listFiles, loadConfig,
   loadItems, resolveComment, roleValues, ui, ymd } from "./generated/core.js";
 import { createHost, reportTool, supportsDocketTools, type Host } from "./host";
 
@@ -113,12 +114,23 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
     }
     if (managed && supported) {
       tools.push(defineAgentTool({
-        name: "docket_report", description: "Send the worker's outcome, blocker or decision request to the current project owner.",
-        input: z.object({ message: z.string().trim().min(1) }),
-        async execute({ message }, { paseo, agent }) {
+        name: "docket_report", description: "Send the worker's outcome, blocker or decision request to the current project owner. Optionally attach a daemon-local image to an exact item line.",
+        input: z.object({
+          message: z.string().trim().min(1),
+          image: z.object({
+            path: z.string().refine(isAbsolute, "请使用宿主上的图片绝对路径"),
+            line: selection.shape.line, nth: selection.shape.nth, caption: z.string().optional(),
+          }).optional(),
+        }),
+        async execute({ message, image }, { paseo, agent }) {
           const host = createHost(paseo);
           const owner = await host.owner(project);
           if (!owner) throw new Error("未找到项目负责人或总负责人");
+          if (image) {
+            const current = await config();
+            const item = findItem(loadItems(current), image.line, image.nth, project, current.lang);
+            await attachImage(current, item, image.path, image.caption, agent.id);
+          }
           await host.send(owner, `[docket 汇报 from ${agent.id}] ${message}`);
           return { text: `已汇报给 ${owner}` };
         },

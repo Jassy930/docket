@@ -1,6 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { readGroups, watchItems } from "./server/items";
-import { actOnItem, itemsChanged, listItems } from "./shared/items";
+import { readGroups, readItemImage, watchItems } from "./server/items";
+import { actOnItem, itemsChanged, listItems, readImage } from "./shared/items";
 import { dataSettings } from "./shared/settings";
 import { projectProgress } from "./shared/projects";
 import { readProjects } from "./server/projects";
@@ -20,6 +20,7 @@ export default function contribute(server: PluginServerContext) {
 
   registerLeader(server, config);
   server.handle(listItems, async input => readGroups(await config(), input));
+  server.handle(readImage, async input => readItemImage(await config(), input));
   server.handle(itemsChanged, async (_, context) => watchItems((await config()).todoDir, context));
   server.handle(projectProgress, async (_, context) => readProjects(await config(), context));
   server.handle(actOnItem, async (input, { paseo }) => runAction(await config(), createHost(paseo), input));

@@ -243,7 +243,7 @@ test("派发收件箱孙项时移动顶层整块，按目标文件中的新序�
   expect(read(dest)).toBe(previous + block.replace(child + "\n      >", child + " agent:sample-worker\n      >"));
   const prompt = JSON.parse(read(join(root, "launch.json"))).task;
   expect(prompt).toContain("只校对终稿");
-  expect(prompt).toContain('attach.js "<事项当前整行>" --space demo');
+  expect(prompt).toContain(`bun ${Bun.$.escape(join(bin, "attach.js"))} "<事项当前整行>" --space demo`);
 });
 
 test("move 拒绝未知项目，保留收件箱例外", async () => {

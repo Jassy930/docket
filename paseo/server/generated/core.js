@@ -50,7 +50,7 @@ function attachmentLine(lang, { date, source, caption, path }) {
   const p = protocol[lang];
   return p.attachment + p.open + date + p.comma + source + p.close + p.colon + caption + " · " + path;
 }
-function attachmentEntry(line) {
+function attachmentFields(line) {
   for (const p of Object.values(protocol)) {
     const prefix = p.attachment + p.open;
     if (!line.startsWith(prefix))
@@ -65,11 +65,18 @@ function attachmentEntry(line) {
     const path = line.slice(split + 3);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !meta.startsWith(p.comma, 10) || !source)
       continue;
-    if (/[\\:]/.test(path) || path.split("/").some((part) => !part || part === ".." || part === ".") || !/\.(png|jpe?g|gif|webp|svg)$/i.test(path))
-      continue;
     return { date, source, caption: line.slice(end + p.close.length + p.colon.length, split), path };
   }
   return null;
+}
+function attachmentEntry(line) {
+  const entry = attachmentFields(line);
+  if (!entry)
+    return null;
+  const { path } = entry;
+  if (/[\\:]/.test(path) || path.split("/").some((part) => !part || part === ".." || part === ".") || !/\.(png|jpe?g|gif|webp|svg)$/i.test(path))
+    return null;
+  return entry;
 }
 function translateMeta(meta, from, to) {
   if (from === to)
@@ -817,6 +824,10 @@ function resolveDataHome() {
     return legacy;
   return current;
 }
+function resolveAttachmentDir(dataHome) {
+  const herdr = process.env.HERDR_APP_HOME || join(homedir(), ".config/herdr-app");
+  return process.env.HERDR_APP_HOME || statSync(herdr, { throwIfNoEntry: false })?.isDirectory() ? join(herdr, attachmentDir) : join(dataHome, "attachments");
+}
 if (false)
   ;
 
@@ -847,6 +858,7 @@ function loadConfig(home, { create = false } = {}) {
   return {
     version: saved?.version ?? 1,
     lang,
+    dataHome: home,
     todoDir,
     hubSpace: saved?.hubSpace ?? "todo-hub",
     agents,
@@ -1005,6 +1017,55 @@ function roleValues(config, bin) {
     REPLY_LINE: promptLine(lang, "reply", "YYYY-MM-DD", "…", "leader")
   };
 }
+// ../mods/docket/bin/attachments.js
+import { createHash } from "node:crypto";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync, rmSync, statSync as statSync2, writeFileSync } from "node:fs";
+import { basename, extname, join as join3 } from "node:path";
+var limit = 10 * 1024 * 1024;
+function matchesType(bytes, ext) {
+  switch (ext) {
+    case "png":
+      return bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
+    case "jpg":
+      return bytes.subarray(0, 3).toString("hex") === "ffd8ff";
+    case "gif":
+      return ["GIF87a", "GIF89a"].includes(bytes.toString("ascii", 0, 6));
+    case "webp":
+      return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+    case "svg":
+      return /^\s*(?:<\?[\s\S]*?\?>\s*|<!--[\s\S]*?-->\s*|<!DOCTYPE\s+svg\b[^>]*>\s*)*<svg(?=[\s/>])/.test(bytes.toString("utf8"));
+    default:
+      return false;
+  }
+}
+function storeImage(file, dir) {
+  const ext = extname(file).slice(1).toLowerCase().replace(/^jpeg$/, "jpg");
+  const stat = statSync2(file);
+  if (!stat.isFile() || stat.size > limit)
+    throw Error("Expected an image file of at most 10 MiB.");
+  const bytes = readFileSync2(file);
+  if (bytes.length > limit || !matchesType(bytes, ext))
+    throw Error("Expected a PNG, JPEG, GIF, WebP or SVG matching its extension (max 10 MiB).");
+  const name = createHash("sha256").update(bytes).digest("hex") + "." + ext;
+  mkdirSync2(dir, { recursive: true });
+  const dest = join3(dir, name);
+  if (!existsSync2(dest)) {
+    const tmp = dest + "." + process.pid + ".tmp";
+    try {
+      writeFileSync(tmp, bytes);
+      renameSync(tmp, dest);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  }
+  return name;
+}
+async function attachImage(config, selected, file, caption, source) {
+  const path = storeImage(file, resolveAttachmentDir(config.dataHome));
+  const note = { path, source, caption: (caption?.trim() || basename(file)).replace(/[\r\n]+/g, " ") };
+  await writeItem(config, selected, "attach", note, ymd(new Date));
+  return path;
+}
 // roles/zh/leader.md
 var leader_default = "# Docket 负责会话说明\n\n你负责 {{PROJECT}}。收到通知后重读 `{{TODO_DIR}}/<项目>.md`，用 Paseo 的 `list_agents`、`get_agent_status` 核对执行会话。只处理当前项目；中枢派发时须指定已有 leader 的项目。\n\n## 确认与派发\n\n事项标题行用 `- [ ] 标题`，下一行缩进写详情，缩进的引用行写给执行者的指令。子项多缩进两个空格，期限用 `@YYYY-MM-DD`，前置事项用全局唯一的 `id:`，依赖用 `dep:`。需要用户同意的工作先标 `{{TAG_approval}}`，等用户在面板确认。确认后重读当前整行，依赖完成再调用 `docket_dispatch`，传项目键、整行（含缩进）和可选的 provider。同文件完全相同的行用从零起算的 nth 区分。续推原执行者用 to 指定其 Paseo ID。工具会写入 agent: 并给执行者汇报方式。\n\n收到 `[docket 汇报 from …]` 时，核对来源、成果和证据。达到验收条件后写下结论，给事项加 `{{TAG_acceptance}}`，由用户在面板验收。\n\n## 验收收尾\n\n收到验收通知后核对事项已勾选并带有 done: 日期，检查已解锁的依赖，把结果告诉用户。\n\n## 打回后续办\n\n重读事项中的 `> {{FEEDBACK_LINE}}`。面板优先把原任务和意见发回原执行会话。收到改派通知时核实原会话状态，再续推或重新派发。\n\n## 用户拍板\n\n需要用户决定时，加 `{{TAG_intervention}}`，在引用行写明问题。用户在面板拍板后，重读 `> {{DECISION_LINE}}`，按记录的决定推进。\n\n## 处理评论\n\n重读待处理的 `> {{COMMENT_LINE}}`，处理后调用 `docket_comment_done`，传项目、当前整行、nth 和一句话回复。同一事项的待处理评论会一起标为已处理。\n";
 // roles/en/leader.md
@@ -1028,6 +1089,7 @@ export {
   resolveDataHome,
   resolveComments,
   resolveComment,
+  resolveAttachmentDir,
   remove,
   readJson,
   reach,
@@ -1059,8 +1121,10 @@ export {
   checkDispatch,
   checkAction,
   attachmentLine,
+  attachmentFields,
   attachmentEntry,
   attachmentDir,
+  attachImage,
   assignAgent,
   archive,
   answerDecision,
