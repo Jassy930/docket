@@ -1,5 +1,5 @@
 import { useSettings } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsCard, SettingsInput, SettingsRow } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { dataSettings } from "../shared/settings";
 
@@ -14,10 +14,13 @@ export function DataSettings() {
       placeholder="默认目录" initialValue={settings.values.dataHome}
       onChangeText={value => setDraft({ value, revision: settings.revision })} />
     <SettingsAction label="目录设置" actionLabel="保存" error={settings.saveError}
-      disabled={!draft || settings.saving} onPress={async () => {
-        if (draft && await settings.save({ dataHome: draft.value.trim() }, draft.revision)) setDraft(null);
+      disabled={draft?.revision !== settings.revision || settings.saving} onPress={async () => {
+        if (draft && await settings.save({ ...settings.values, dataHome: draft.value.trim() }, draft.revision)) setDraft(null);
       }} />
     {!!settings.values.dataHome && <SettingsAction label="使用默认目录" actionLabel="恢复默认"
-      disabled={settings.saving} onPress={async () => { if (await settings.reset()) setDraft(null); }} />}
+      disabled={settings.saving} onPress={async () => { if (await settings.save({ ...settings.values, dataHome: "" }, settings.revision)) setDraft(null); }} />}
+    <SettingsSwitch label="由 Paseo 负责归档" hint="每天归档一次。使用 Herdr 侧栏归档时请保持关闭。"
+      value={settings.values.archiveEnabled} disabled={settings.saving}
+      onValueChange={archiveEnabled => { void settings.save({ ...settings.values, archiveEnabled }, settings.revision); }} />
   </SettingsCard>;
 }

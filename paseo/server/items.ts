@@ -51,7 +51,7 @@ export async function readItemFiles(config: ReturnType<typeof loadConfig>, proje
     if (current > 0) files.unshift(...files.splice(current, 1));
     const groups = await Promise.all(files.map(async file => {
       const text = await readFile(join(dir, file), "utf8");
-      return { file, items: parseFile(file, text) };
+      return { file, text, items: parseFile(file, text) };
     }));
     return { groups, today, lang };
   } catch (error) {
