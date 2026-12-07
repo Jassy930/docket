@@ -12,6 +12,8 @@
 
 Claude、Codex 和 Antigravity 的 leader 可用 `docket_dispatch` 派发或续推，用 `docket_comment_done` 回复待处理评论。派发可指定 provider 或 `provider/model`，只给 provider 时使用它公布的默认模型。受管执行会话用 `docket_report` 向当前项目负责人汇报。可同时传入 `image: { path, line, nth?, caption? }`，其中 `path` 是宿主上的图片绝对路径，`line` 是当前事项整行，重名事项用从 0 开始的 `nth` 区分。其他 provider 的派发正文给出 `send_agent_prompt` 和派发时的 leader ID，交接后须更新汇报对象。
 
+**一个项目只由一边调度。** Herdr 和 Paseo 可以读同一个事项目录，但同一个项目的 leader、派发和汇报只放在其中一边。Paseo 里的操作只通知 Paseo 的 leader，不会叫醒 Herdr 的 leader；由 Herdr 调度的项目，请在 Herdr 面板上确认、验收和打回。两边都装时，归档只交给 Herdr。
+
 在 Paseo 的「设置 → 插件 → Docket」中可设置数据目录。留空时沿用宿主上的 Docket 默认目录与环境变量。插件从该目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化，也可手动刷新。装有 Herdr 时，附图沿用 Herdr 的 `data/docket/attachments`，其余情况使用 Docket 数据目录下的 `attachments`。
 
 从仓库的 `paseo/` 目录安装：
