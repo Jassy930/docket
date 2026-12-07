@@ -1,5 +1,6 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { DataSettings } from "./client/settings";
 import { ItemsPanel, ItemsScreen } from "./client/items";
 import { ProjectsScreen } from "./client/projects";
 
@@ -19,6 +20,7 @@ function ProjectsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
+  client.addSettingsScreen({ id: "data", title: "数据目录", icon: "Folder", Component: DataSettings });
   client.addScreen({ id: "items", title: "Docket", Component: ItemsScreen });
   client.addWorkspacePanel({ id: "items", title: "Docket", icon: "ListChecks", locations: ["explorer"], Component: ItemsPanel });
   client.addSidebarHeaderItem({ id: "items", title: "Docket", Component: ItemsLink });

@@ -1,4 +1,5 @@
-import { type PluginScreenProps, useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { type PluginScreenProps, useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
+import { dataSettings } from "../shared/settings";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -47,9 +48,11 @@ function TaskRow({ item, items, selected, select, colors }: { item: ProgressItem
 }
 
 export function ProjectsScreen({ host, layout: { compact }, theme: { colors } }: PluginScreenProps) {
+  const settings = useSettings(dataSettings);
+  const revision = settings.status === "ready" ? settings.revision : undefined;
   const read = useRpc(projectProgress);
-  const query = useQuery({ queryKey: ["docket", host.id, "project-progress"], queryFn: () => read({}), retry: false });
-  const changes = useSubscription(itemsChanged, {}, () => { void query.refetch(); });
+  const query = useQuery({ queryKey: ["docket", host.id, "project-progress", revision], queryFn: () => read({}), retry: false });
+  const changes = useSubscription(itemsChanged, { revision }, () => { void query.refetch(); });
   const [projectFile, setProject] = useState<Project["file"] | null>(null);
   const [selection, setSelection] = useState<ProgressItem["key"]>();
   const [detailOpen, setDetailOpen] = useState(false);

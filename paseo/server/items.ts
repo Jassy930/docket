@@ -3,14 +3,14 @@ import { join } from "node:path";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
 import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { Item, itemsChanged, listItems } from "../shared/items";
-import { resolveDataHome, loadConfig, listFiles, parseFile, projectFile, keyOf, dueLabel, isDue,
+import { loadConfig, listFiles, parseFile, projectFile, keyOf, dueLabel, isDue,
   threadEntry, threadHeading, ymd } from "./generated/core.js";
 
 export function displayItem(item: ReturnType<typeof parseFile>[number], today: string, lang: string): Item {
   const { title, done, indent, detail, prompt, thread, comments, flags, tags, due, agent } = item;
   const date = due ? dueLabel(due, today, lang) : null;
   return {
-    key: keyOf(item), title, done, indent, detail, flags, tags, due, agent,
+    key: keyOf(item), line: item.line, nth: item.nth, title, done, indent, detail, flags, tags, due, agent,
     dueText: date?.text ?? null,
     dueLevel: (date?.level ?? null) as Item["dueLevel"],
     isDue: isDue(item, today),
@@ -24,8 +24,7 @@ export function displayItem(item: ReturnType<typeof parseFile>[number], today: s
   };
 }
 
-export async function readItemFiles(project?: string) {
-  const config = loadConfig(resolveDataHome(), { create: false });
+export async function readItemFiles(config: ReturnType<typeof loadConfig>, project?: string) {
   const { todoDir: dir, lang } = config;
   const today = ymd(new Date());
   try {
@@ -42,13 +41,12 @@ export async function readItemFiles(project?: string) {
   }
 }
 
-export async function readGroups({ project }: RpcInput<typeof listItems> = {}) {
-  const { groups, today, lang } = await readItemFiles(project);
-  return groups.map(({ file, items }) => ({ file, items: items.map(item => displayItem(item, today, lang)) }));
+export async function readGroups(config: ReturnType<typeof loadConfig>, { project }: RpcInput<typeof listItems>) {
+  const { groups, today, lang } = await readItemFiles(config, project);
+  return groups.map(({ file, items }) => ({ file, dir: config.todoDir, items: items.map(item => displayItem(item, today, lang)) }));
 }
 
-export async function watchItems(_: unknown, { push, signal }: PluginSubscriptionContext<SubscriptionEvent<typeof itemsChanged>>) {
-  const { todoDir: dir } = loadConfig(resolveDataHome(), { create: false });
+export async function watchItems(dir: string, { push, signal }: PluginSubscriptionContext<SubscriptionEvent<typeof itemsChanged>>) {
   while (!signal.aborted) {
     // 工作区可能一直打开。服务端跨过午夜时也要更新相对日期。
     const next = new Date();

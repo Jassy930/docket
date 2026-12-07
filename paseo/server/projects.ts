@@ -1,23 +1,22 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { type ProgressState, states } from "../shared/projects";
 import { displayItem, readItemFiles } from "./items";
+import { createHost } from "./host";
 import { depGraph, effectiveStates, progressState, reach, subProgress, unmetDeps } from "./generated/core.js";
 
 const needsAttention = (state: ProgressState, flags: string[]) =>
   state === "blocked" || state === "review" || flags.includes("待确认");
 const rank: Record<ProgressState, number> = { blocked: 0, review: 0, active: 1, paused: 2, waiting: 3, todo: 4, done: 5 };
 
-export async function readProjects(_: unknown, { paseo }: PluginHandlerContext) {
-  const files = await readItemFiles();
+export async function readProjects(config: Parameters<typeof readItemFiles>[0], { paseo }: PluginHandlerContext) {
+  const files = await readItemFiles(config);
   const ids = new Set(files.groups.flatMap(group => group.items.flatMap(item =>
-    !item.done && item.agent && !/^t[0-9a-z]+$/.test(item.agent) ? [item.agent] : [])));
+    !item.done && item.agent ? [item.agent] : [])));
   const live = new Map<string, string>();
+  const host = createHost(paseo);
   await Promise.all([...ids].map(async id => {
-    const result = await paseo.agents.ref(id).refresh().catch(() => null);
-    if (result && !result.agent.archivedAt) {
-      const agent = result.agent;
-      live.set(id, agent.pendingPermissions.length ? "blocked" : agent.activeTurn ? "working" : "idle");
-    }
+    const state = await host.state(id);
+    if (state) live.set(id, state);
   }));
   return buildProjects(files, live);
 }

@@ -843,6 +843,7 @@ async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
     const { line, nth } = it;
     let next;
     switch (cmd) {
+      case "toggle":
       case "accept":
         next = toggle(cur, line, nth, date);
         break;

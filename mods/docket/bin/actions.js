@@ -75,6 +75,7 @@ export async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
     const { line, nth } = it;
     let next;
     switch (cmd) {
+      case "toggle":
       case "accept": next = toggle(cur, line, nth, date); break;
       case "confirm": next = unflag(cur, line, nth, tags.approval); break;
       case "comment": next = addComment(cur, line, nth, date, note, lang); break;

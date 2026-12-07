@@ -1,7 +1,7 @@
 {
   "id": "docket",
   "name": "Docket",
-  "description": "按文件查看本机的 Herdr 事项清单。",
+  "description": "查看本机事项清单和项目进展，处理确认、验收、反馈与决定。",
   "requirements": {
     "paseo": ">=0.19.1"
   }

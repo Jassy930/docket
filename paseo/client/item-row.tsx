@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { ItemActions, type SubmitAction } from "./item-actions";
 import type { Item } from "../shared/items";
 
 type Colors = PluginTheme["colors"];
@@ -14,7 +15,11 @@ function Badge({ label, color, colors }: { label: string; color: string; colors:
   );
 }
 
-export function ItemRow({ item, colors, file }: { item: Item; colors: Colors; file?: string }) {
+export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submit }: {
+  item: Item; colors: Colors; file: string; dir: string; grouped: boolean; compact: boolean; busy: boolean;
+  submit: SubmitAction;
+}) {
+  const target = { file, dir, line: item.line, nth: item.nth };
   const [details, setDetails] = useState<"open" | "closed" | null>(null);
   const expanded = details === null ? !item.done && item.flags.includes("待验收") : details === "open";
   const muted = colors.foregroundMuted;
@@ -27,7 +32,9 @@ export function ItemRow({ item, colors, file }: { item: Item; colors: Colors; fi
   const quoted = { borderLeftWidth: 2, borderColor: colors.border, paddingLeft: 8, gap: 2 };
   return (
     <View style={{ marginLeft: item.indent * 7, flexDirection: "row", gap: 8, paddingVertical: 5 }}>
-      <View accessible accessibilityLabel={item.done ? "已完成" : "未完成"} style={{
+      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: item.done, disabled: busy }}
+        accessibilityLabel={`${item.done ? "取消勾选" : "勾选"}「${item.title}」`} disabled={busy} hitSlop={4}
+        onPress={() => void submit({ ...target, action: "toggle" })} style={{
         width: 14, height: 14, borderRadius: 7, borderWidth: 1, marginTop: 3,
         borderColor: item.done ? colors.accent : overdue ? colors.statusDanger : muted,
         backgroundColor: item.done ? colors.accent : colors.surface0,
@@ -44,8 +51,9 @@ export function ItemRow({ item, colors, file }: { item: Item; colors: Colors; fi
           {item.tags.map((tag, i) => <Badge key={`tag-${i}`} label={`#${tag}`} color={muted} colors={colors} />)}
           {item.pendingComments > 0 && <Badge label={`${item.pendingComments} 条待处理评论`} color={colors.statusWarning} colors={colors} />}
           {item.agent && <Badge label={/^t[0-9a-z]+$/.test(item.agent) ? `Herdr 会话 ${item.agent}` : `agent:${item.agent}`} color={muted} colors={colors} />}
-          {file && <Badge label={file} color={muted} colors={colors} />}
+          {!grouped && <Badge label={file} color={muted} colors={colors} />}
         </View>
+        <ItemActions {...{ item, target, colors, compact, busy, submit }} />
         {!!preview && <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
           accessibilityLabel={`${expanded ? "收起" : "展开"}「${item.title}」的详情`}
           onPress={() => setDetails(expanded ? "closed" : "open")}>
