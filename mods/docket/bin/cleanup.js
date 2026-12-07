@@ -17,9 +17,10 @@ function decision(space, t, items, archived, today, hubSpace) {
     return { skip: `hc 状态为 ${status ?? "未知"}（${t.state}）` };
 
   const refs = items.filter((it) => it.agent === t.address);
-  if (!refs.length) return archived.has(t.address) ? { ready: "事项已归档" } : { skip: "找不到引用事项" };
-  const open = refs.find((it) => !it.done);
+  const past = archived.get(t.address) ?? [];
+  const open = [...refs, ...past].find((it) => !it.done);
   if (open) return { skip: `未完成：${open.title}` };
+  if (!refs.length) return past.length ? { ready: "事项已归档" } : { skip: "找不到引用事项" };
   let latest = "";
   for (const it of refs) {
     if (!it.doneAt || ymd(new Date(`${it.doneAt}T00:00:00`)) !== it.doneAt)
@@ -40,14 +41,14 @@ function run(command, ...args) {
 }
 
 export function archivedAgents(dir) {
-  const archived = new Set();
+  const archived = [];
   for (const entry of existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }) : []) {
     if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
     for (const it of parse(readFileSync(join(entry.parentPath, entry.name), "utf8"))) {
-      if (it.agent) archived.add(it.agent);
+      if (it.agent) archived.push({ agent: it.agent, done: it.done, title: it.title });
     }
   }
-  return archived;
+  return Map.groupBy(archived, (it) => it.agent);
 }
 
 function cleanup(report) {

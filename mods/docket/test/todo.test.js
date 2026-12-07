@@ -179,6 +179,15 @@ test("parent、依赖、子事项进度、推进状态", () => {
   expect(progressState(flagged, "working", [])).toBe("blocked");
 });
 
+test("archive 保留含未勾选后代的整块，仍归档相邻的已完成块", () => {
+  const pending = "- [x] 父 done:2030-11-01\n  - [x] 子\n\n    - [ ] 孙项\n      > 保留说明\n";
+  const finished = "- [x] 另一项 done:2030-11-02\n  - [x] 已完成子项\n";
+  expect(archive(pending + finished, "2030-11-25")).toEqual({
+    text: pending,
+    moved: { "2030-11": finished },
+  });
+});
+
 test("archive 不归档还被依赖的事项", () => {
   const t = "- [x] 方案 id:plan done:2030-11-01\n- [x] 别的 done:2030-11-01\n- [ ] 实现 dep:plan\n";
   const r = archive(t, "2030-11-25", 3);
