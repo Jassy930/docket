@@ -1,6 +1,7 @@
 // ../mods/docket/i18n.js
 var protocol = {
   zh: {
+    attachment: "附图",
     tags: { approval: "待确认", intervention: "介入", acceptance: "待验收", research: "调研", hub: "hub" },
     kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", reply: "回复" },
     roles: { pending: "待处理", resolved: "已处理", user: "用户", leader: "leader" },
@@ -17,6 +18,7 @@ var protocol = {
     colon: "："
   },
   en: {
+    attachment: "Attachment",
     tags: { approval: "to-confirm", intervention: "needs-you", acceptance: "to-accept", research: "survey", hub: "hub" },
     kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", reply: "Reply" },
     roles: { pending: "pending", resolved: "resolved", user: "user", leader: "leader" },
@@ -43,6 +45,31 @@ function promptHeading(lang, kind, date, role) {
 }
 function promptLine(lang, kind, date, text, role) {
   return promptHeading(lang, kind, date, role) + protocol[lang].colon + text;
+}
+function attachmentLine(lang, { date, source, caption, path }) {
+  const p = protocol[lang];
+  return p.attachment + p.open + date + p.comma + source + p.close + p.colon + caption + " · " + path;
+}
+function attachmentEntry(line) {
+  for (const p of Object.values(protocol)) {
+    const prefix = p.attachment + p.open;
+    if (!line.startsWith(prefix))
+      continue;
+    const end = line.indexOf(p.close + p.colon, prefix.length);
+    const split = line.lastIndexOf(" · ");
+    if (end < 0 || split < end + p.close.length + p.colon.length)
+      continue;
+    const meta = line.slice(prefix.length, end);
+    const date = meta.slice(0, 10);
+    const source = meta.slice(10 + p.comma.length);
+    const path = line.slice(split + 3);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !meta.startsWith(p.comma, 10) || !source)
+      continue;
+    if (/[\\:]/.test(path) || path.split("/").some((part) => !part || part === ".." || part === ".") || !/\.(png|jpe?g|gif|webp|svg)$/i.test(path))
+      continue;
+    return { date, source, caption: line.slice(end + p.close.length + p.colon.length, split), path };
+  }
+  return null;
 }
 function translateMeta(meta, from, to) {
   if (from === to)
@@ -173,6 +200,9 @@ var ui = {
     commentButton: "\uD83D\uDCAC 评论",
     childState: "（按子事项）",
     details: "现状",
+    attachments: "附图",
+    openImage: "打开原图",
+    attachCommand: (script, space) => `bun ${script} "<事项当前整行>" --space ${space} [--nth N] "<图片路径>" ["说明"]`,
     conversation: "对话",
     instructions: "给 agent 的 prompt",
     escape: "Esc",
@@ -325,6 +355,9 @@ var ui = {
     commentButton: "\uD83D\uDCAC Comment",
     childState: " (from subtasks)",
     details: "Details",
+    attachments: "Attachments",
+    openImage: "Open original image",
+    attachCommand: (script, space) => `bun ${script} "<current full item line>" --space ${space} [--nth N] "<image path>" ["caption"]`,
     conversation: "Conversation",
     instructions: "Agent prompt",
     escape: "Esc",
@@ -403,7 +436,7 @@ var ui = {
     askLiaison: (title, script, token, guide) => `A decision is needed on “${title}”. Run bun "${script}" list --space "${token}" to review the item. ${guideSection("en", guide, "Pending decisions")}`
   }
 };
-function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool) {
+function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
   const body = [item.title, item.prompt || item.detail].filter(Boolean).join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
   if (lang === "zh")
@@ -413,6 +446,7 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool) {
       `（这是 todo 事项「${item.title}」。`,
       reportTool ? `完成、卡住或需要用户拍板时，用 ${reportTool} 工具汇报「<事项标题>：<一句话结论或问题>」。` : reportCommand ? `完成、卡住或需要用户拍板时，${reportHost ? `在派发主机 ${reportHost} 上` : ""}用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
       !reportTool && reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
+      attachCommand ? `如需附图，${reportHost ? `在派发主机 ${reportHost} 上` : ""}运行 ${attachCommand}。` : "",
       `不要启动其他 agent；不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`
     ].join("");
   return [
@@ -421,6 +455,7 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool) {
     ` (Task: “${item.title}”. `,
     reportTool ? `When finished, blocked, or in need of a decision, use the ${reportTool} tool to report "<task title>: <one-sentence outcome or question>". ` : reportCommand ? `When finished, blocked, or in need of a decision, report${reportHost ? ` on the dispatch host ${reportHost}` : ""} using ${reportCommand} "<task title>: <one-sentence outcome or question>". ` : "",
     !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
+    attachCommand ? `To attach an image, run ${attachCommand}${reportHost ? ` on the dispatch host ${reportHost}` : ""}. ` : "",
     `Do not start other agents or change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`
   ].join("");
 }
@@ -429,6 +464,7 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool) {
 var ITEM = /^(\s*)- \[([ xX])\] (.*)$/;
 var DUE = /(?:^|\s)@(\d{4}-\d{2}-\d{2})(?=\s|$)/;
 var dueDate = (line) => DUE.exec(line)?.[1] ?? null;
+var attachmentDir = "data/docket/attachments";
 var AGENT = /(?:^|\s)agent:(\S+)/;
 var DONE = /(?:^|\s)done:(\d{4}-\d{2}-\d{2})(?=\s|$)/;
 var ID = /(?:^|\s)id:(\S+)/;
@@ -452,6 +488,11 @@ function parse(text, group = null) {
       const txt = line.trim();
       const key = txt.startsWith(">") ? "prompt" : "detail";
       const body2 = key === "prompt" ? txt.replace(/^>\s?/, "") : txt;
+      const attachment = key === "prompt" && attachmentEntry(body2);
+      if (attachment) {
+        last.attachments.push(attachment);
+        continue;
+      }
       last[key] += (last[key] ? `
 ` : "") + body2;
       const th = key === "prompt" && threadEntry(body2);
@@ -480,6 +521,7 @@ function parse(text, group = null) {
       prompt: "",
       thread: [],
       comments: [],
+      attachments: [],
       due: dueDate(body),
       doneAt: DONE.exec(body)?.[1] ?? null,
       id: ID.exec(body)?.[1] ?? null,
@@ -853,6 +895,11 @@ async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
       case "comment":
         next = addComment(cur, line, nth, date, note, lang);
         break;
+      case "attach":
+        if (it.attachments.some((a) => a.path === note.path && a.caption === note.caption))
+          return { it, date };
+        next = addPromptLine(cur, line, nth, attachmentLine(lang, { ...note, date }));
+        break;
       case "reject":
         next = addPromptLine(cur, line, nth, promptLine(lang, "feedback", date, note));
         next = unflag(next, line, nth, tags.acceptance);
@@ -1004,6 +1051,9 @@ export {
   cutItem,
   checkDispatch,
   checkAction,
+  attachmentLine,
+  attachmentEntry,
+  attachmentDir,
   assignAgent,
   archive,
   answerDecision,

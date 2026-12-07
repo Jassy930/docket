@@ -2,6 +2,8 @@
 
 你的项目终端标签是 `todo.role=liaison`。先读 `{{TODO_DIR}}` 直属的全部 `*.md` 文件。使用 hc 前先运行 `hc --skill`。
 
+汇报时如需附图，在 Herdr 主机上运行 `bun '{{BIN}}/attach.js' "<事项当前整行>" --space "<项目>" [--nth N] "<图片路径>" ["说明"]`。
+
 ## 待拍板事项
 
 每次收到汇报或通知，都重读 `{{TODO_DIR}}` 直属的全部 `*.md` 文件，用 `hc ls` 核对当前会话。需要用户决定时保持 `{{TAG_intervention}}`，避免 AskUserQuestion 等会阻塞会话的工具。用户在场时可以直接用文字问。

@@ -1,11 +1,11 @@
 // 项目进展视图（tab，props.view = "projects"）：顶部项目卡片 + 左边紧凑表（只负责选中）+ 右边检视台（详情、依赖、操作）。
 // 函数都接收面板实例 v，复用它的 info / chips / checkbox / goButton / picker / noteField / age。
 import { tags, kinds, roles, localTag, promptLine, threadEntry, threadHeading } from "./i18n.js";
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, spaces, agents } from "herdr";
+import { run, spaces, agents, appHome, exec, notify, window as hostWindow } from "herdr";
 import {
-  slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf,
+  slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, attachmentDir,
 } from "./todo.js";
 
 // Segment colors follow the same order as the state icons.
@@ -162,6 +162,7 @@ function row(v, t, i, m, sel, related) {
     })
     .child(stateIcon(t, m.shown[i]))
     .child(div().flex_1().min_w(0).truncate().text_color(it.indent ? t.muted : t.foreground).child(it.title))
+    .when(it.attachments.length > 0, el => el.child(v.attachmentBadge(t, it, i)))
     .children(it.flags.map((f) => div().flex_shrink_0().text_size(11).text_color(t[FLAG_COLOR[f]]).child(`#${localTag(f, v.lang)}`)))
     .when(kids.length > 0, (el) => el
       .child(h_flex().gap(2).flex_shrink_0().children(kids.map((c) =>
@@ -190,6 +191,27 @@ const instructions = (it) => it.prompt.split("\n").filter((l) => !threadEntry(l)
 
 function section(t, title, body) {
   return v_flex().gap(6).child(div().text_size(11.5).font_semibold().text_color(t.dim).child(title)).children(body);
+}
+
+function attachmentRow(v, t, a, id) {
+  const asset = attachmentDir + "/" + a.path;
+  return h_flex().id(id).gap(10).p(4).rounded(6).items_center().cursor_pointer()
+    .hover(s => s.bg(t.hover)).tooltip(v.ui.openImage)
+    .on_click((_e, cx) => cx.spawn(async () => {
+      const platform = hostWindow()?.platform;
+      const path = appHome() + "/" + asset;
+      try {
+        const r = platform === "windows" ? await exec("rundll32.exe", ["url.dll,FileProtocolHandler", path]) :
+          await exec(platform === "macos" ? "open" : "xdg-open", [path]);
+        if (r.code !== 0) throw Error(r.stderr.trim() || r.stdout.trim() || path);
+      } catch (err) {
+        notify({ title: v.ui.openImage, body: String(err), level: "error" });
+      }
+    }))
+    .child(image(asset).w(144).h(90).flex_shrink_0())
+    .child(v_flex().flex_1().min_w(0).gap(4)
+      .child(div().text_color(t.foreground).child(a.caption))
+      .child(div().text_size(11.5).text_color(t.dim).child(a.date + " · " + a.source)));
 }
 
 // 右边检视台：选中事项的全部信息和操作。
@@ -225,6 +247,8 @@ function inspector(v, t, i, m) {
     v.isRejecting(it) && v.noteField(t),
     v.isCommenting(it) && v.commentField(t),
     it.detail && section(t, v.ui.details, [div().text_color(t.foreground).child(it.detail)]),
+    it.attachments.length > 0 && section(t, v.ui.attachments,
+      it.attachments.map((a, k) => attachmentRow(v, t, a, `attachment-${i}-${k}`))),
     it.thread.length > 0 && section(t, v.ui.conversation, it.thread.map((x, k) => {
       const heading = threadHeading(x, v.lang);
       const user = x.kind === kinds.comment;

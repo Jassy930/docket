@@ -78,7 +78,9 @@ const reportCommand = reportTo && reportTo !== to
   ? `bun ${Bun.$.escape(import.meta.dir + "/lead.js")} --owner ${Bun.$.escape(space.name)} --send` : null;
 
 // 不换行：task 是粘贴进去回车发送的，一段话最稳。
-const task = dispatchTask(config.lang, item, to, reportCommand, space.machine ? localMachine : null);
+const attachSpace = item.group ?? (to ? "_inbox" : space.name);
+const attachCommand = words.attachCommand(Bun.$.escape(import.meta.dir + "/attach.js"), Bun.$.escape(attachSpace));
+const task = dispatchTask(config.lang, item, to, reportCommand, space.machine ? localMachine : null, null, attachCommand);
 
 let res;
 if (to) {

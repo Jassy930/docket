@@ -23,6 +23,8 @@ Keep the title short. Put detail for the user and quoted instructions for the wo
 
 Append top-level items to the end of this project's file and children to the end of their parent's whole block. Edit only this project's file. To move a top-level item, use `bun '{{BIN}}/item.js' move "<exact line>" --space "<source>" --to "<destination>"`. The destination must be an existing Herdr space or `_inbox`.
 
+To attach visual evidence, run `bun '{{BIN}}/attach.js' "<current full item line>" --space "<project>" [--nth N] "<image path>" ["caption"]` on the Herdr host.
+
 Use `{{TAG_research}}` for a research item or `{{TAG_hub}}` to ask the hub to coordinate it. The owner and panel maintain `agent:`, `{{TAG_approval}}` (awaiting permission to dispatch), `{{TAG_intervention}}` (needs a decision) and `{{TAG_acceptance}}` (awaiting user review). Preserve assignments and pending review when editing.
 
 ## Roles

@@ -23,6 +23,8 @@ metadata:
 
 新增顶层事项追加到本项目文件末尾，子事项插在父事项整块的末尾。只改本项目文件，换项目用 `bun '{{BIN}}/item.js' move "<整行>" --space "<原项目>" --to "<目标项目>"` 移动顶层事项。目标须为已有的 Herdr space 或 `_inbox`。
 
+汇报时如需附图，在 Herdr 主机上运行 `bun '{{BIN}}/attach.js' "<事项当前整行>" --space "<项目>" [--nth N] "<图片路径>" ["说明"]`。
+
 调研事项可加 `{{TAG_research}}`，要中枢负责的事项加 `{{TAG_hub}}`。由负责会话和面板维护 `agent:`、`{{TAG_approval}}`（等用户允许派发）、`{{TAG_intervention}}`（需用户拍板）和 `{{TAG_acceptance}}`（等用户验收）。整理时保留已有指派和验收状态。
 
 ## 角色

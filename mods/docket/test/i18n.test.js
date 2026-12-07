@@ -1,7 +1,20 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { add, addComment, parse, resolveComments, toggle, unflag } from "../todo.js";
-import { protocol, threadEntry, threadHeading, ui } from "../i18n.js";
+import { attachmentLine, protocol, threadEntry, threadHeading, ui } from "../i18n.js";
+
+test("双语附图保留说明中的分隔符，按缩进归属，不占用 prompt 或对话", () => {
+  const a = { date: "2030-02-03", source: "worker", caption: "A · B", path: "album/first proof.png" };
+  const zh = "附图（2030-02-03，worker）：A · B · album/first proof.png";
+  const en = "Attachment (2030-02-03, worker): A · B · album/first proof.png";
+  expect(attachmentLine("zh", a)).toBe(zh);
+  expect(attachmentLine("en", a)).toBe(en);
+  const [parent, child, plain] = parse(["- [ ] Parent", "  Detail", "  > Check title", "  > " + zh,
+    "  - [ ] Child", "    > " + en, "- [ ] Other", "  > Attachment notes"].join("\n"));
+  expect(parent).toMatchObject({ attachments: [a], detail: "Detail", prompt: "Check title", thread: [] });
+  expect(child).toMatchObject({ attachments: [a], detail: "", prompt: "", comments: [] });
+  expect(plain).toMatchObject({ attachments: [], prompt: "Attachment notes" });
+});
 
 test("both sets of tags round-trip without claiming ordinary tags", () => {
   const title = "Sample #待确认 #介入 #待验收 #调研 #hub #review #confirm #other #7";
