@@ -6,10 +6,15 @@ import { DataSettings } from "./client/settings";
 import { ItemsPanel, ItemsScreen, useItemGroups } from "./client/items";
 import { ProjectsScreen } from "./client/projects";
 
-function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
+function ItemsLink({ currentScreen, openScreen, host, theme }: PluginSidebarItemProps) {
+  const { query } = useItemGroups(host.id);
+  const count = query.data?.reduce((sum, group) =>
+    sum + group.items.filter(item => !item.done && (item.isDue || item.flags.length > 0)).length, 0) ?? 0;
   return (
     <SidebarRow
       icon="ListChecks"
+      trailing={count > 0 && <Text accessibilityLabel={`待处理 ${count}`}
+        style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{count}</Text>}
       active={currentScreen?.screenId === "items"}
       onPress={() => openScreen({ screenId: "items" })}
     />
