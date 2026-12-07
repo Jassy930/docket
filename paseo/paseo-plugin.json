@@ -1,0 +1,15 @@
+{
+  "id": "herdr-todo",
+  "name": "Herdr 事项",
+  "description": "按文件查看本机的 Herdr 事项清单。",
+  "requirements": {
+    "paseo": ">=0.19.1"
+  },
+  "build": [
+    [
+      "bun",
+      "run",
+      "build"
+    ]
+  ]
+}

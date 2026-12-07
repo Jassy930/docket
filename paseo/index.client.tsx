@@ -1,0 +1,19 @@
+import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { ItemsScreen } from "./client/items";
+
+function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
+  return (
+    <SidebarRow
+      icon="ListChecks"
+      active={currentScreen?.screenId === "items"}
+      onPress={() => openScreen({ screenId: "items" })}
+    />
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  client.addScreen({ id: "items", title: "事项", Component: ItemsScreen });
+  client.addSidebarHeaderItem({ id: "items", title: "事项", Component: ItemsLink });
+  return () => {};
+}
