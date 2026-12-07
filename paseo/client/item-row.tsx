@@ -3,6 +3,7 @@ import { useAgent } from "@getpaseo/plugin/client";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { Attachments, type AttachmentScope } from "./attachments";
 import { ItemActions, type SubmitAction } from "./item-actions";
 import type { Item } from "../shared/items";
 
@@ -22,9 +23,9 @@ function AgentBadge({ id, colors }: { id: string; colors: Colors }) {
   return <Badge label={`agent:${id}${state ? ` · ${state}` : ""}`} color={state === "工作中" ? colors.accent : colors.foregroundMuted} colors={colors} />;
 }
 
-export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submit }: {
+export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submit, scope }: {
   item: Item; colors: Colors; file: string; dir: string; grouped: boolean; compact: boolean; busy: boolean;
-  submit: SubmitAction;
+  submit: SubmitAction; scope: AttachmentScope;
 }) {
   const target = { file, dir, line: item.line, nth: item.nth };
   const [details, setDetails] = useState<"open" | "closed" | null>(null);
@@ -35,7 +36,7 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
   };
   const overdue = !item.done && item.dueLevel === "overdue";
   const today = !item.done && item.dueLevel === "today";
-  const preview = item.detail || item.prompt || item.thread[0]?.heading;
+  const preview = item.detail || item.prompt || item.thread[0]?.heading || (item.attachments.length ? "查看附图" : "");
   const quoted = { borderLeftWidth: 2, borderColor: colors.border, paddingLeft: 8, gap: 2 };
   return (
     <View style={{ marginLeft: item.indent * 7, flexDirection: "row", gap: 8, paddingVertical: 5 }}>
@@ -56,6 +57,7 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
           {item.flags.map(flag => <Badge key={flag} label={`#${flag}`} color={flagColors[flag]} colors={colors} />)}
           {item.tags.map((tag, i) => <Badge key={`tag-${i}`} label={`#${tag}`} color={muted} colors={colors} />)}
+          {item.attachments.length > 0 && <Badge label={`附图 ${item.attachments.length}`} color={muted} colors={colors} />}
           {item.pendingComments > 0 && <Badge label={`${item.pendingComments} 条待处理评论`} color={colors.statusWarning} colors={colors} />}
           {item.agent && (/^t[0-9a-z]+$/.test(item.agent) ? <Badge label={`Herdr 会话 ${item.agent}`} color={muted} colors={colors} />
             : <AgentBadge id={item.agent} colors={colors} />)}
@@ -72,6 +74,7 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
         {expanded && <>
           {!!item.detail && <Markdown>{item.detail}</Markdown>}
           {!!item.prompt && <View style={quoted}><Markdown>{item.prompt}</Markdown></View>}
+          <Attachments {...{ item, colors, scope }} />
           {item.thread.map((entry, i) => (
             <View key={i} style={quoted}>
               <Text style={{ color: colors.accent, fontSize: 12 }}>{entry.heading}</Text>

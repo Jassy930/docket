@@ -29,7 +29,7 @@ function TaskRow({ item, items, selected, select, colors }: { item: ProgressItem
   const note = [
     ...item.flags.map(tag => "#" + tag), item.sub.total && `子项 ${item.sub.done}/${item.sub.total}`,
     item.prerequisites.length && `前置 ${item.met}/${item.prerequisites.length}`, item.downstreamOpen && `下游 ${item.downstreamOpen}`,
-    item.pendingComments && `待处理评论 ${item.pendingComments}`, item.agent,
+    item.attachments.length && `附图 ${item.attachments.length}`, item.pendingComments && `待处理评论 ${item.pendingComments}`, item.agent,
   ].filter(Boolean).join(" · ");
   return <Pressable accessibilityRole="button" accessibilityLabel={item.title} accessibilityState={{ selected }} onPress={select}
     style={{ paddingVertical: 6, paddingRight: 6, paddingLeft: 7 + item.indent * 8, flexDirection: "row", gap: 7,
@@ -86,7 +86,7 @@ export function ProjectsScreen({ host, layout: { compact }, theme: { colors } }:
           {(!compact || detailOpen) && <ScrollView key={selected?.key ?? "empty"} style={{ flex: compact ? 1 : 0.85, backgroundColor: colors.surface1,
             borderLeftWidth: compact ? 0 : 1, borderColor: colors.border }} contentContainerStyle={{ padding: 16, gap: 14 }}>
             {compact && <Pressable accessibilityRole="button" onPress={() => setDetailOpen(false)}><Text style={{ color: colors.accent }}>‹ 返回项目进展</Text></Pressable>}
-            {selected ? <ProjectDetail item={selected} items={data.items} colors={colors} select={select} />
+            {selected ? <ProjectDetail scope={[host.id, revision]} item={selected} items={data.items} colors={colors} select={select} />
               : <Text style={muted}>{selection ? "选中的事项已移出清单。" : "选择一条事项查看详情。"}</Text>}
           </ScrollView>}
         </View>

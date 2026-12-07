@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { ProgressItem, ProgressState } from "../shared/projects";
 
+import { Attachments, type AttachmentScope } from "./attachments";
+
 export type Colors = PluginTheme["colors"];
 export const stateStyle = {
   done: ["✓", "完成", "statusSuccess"], review: ["◆", "待验收", "accent"], blocked: ["●", "卡住", "statusDanger"],
@@ -25,9 +27,9 @@ function Section({ title, children, colors }: { title: string; children: ReactNo
   </View>;
 }
 
-type DetailProps = { item: ProgressItem; items: ProgressItem[]; colors: Colors; select: (item: ProgressItem) => void };
+type DetailProps = { scope: AttachmentScope; item: ProgressItem; items: ProgressItem[]; colors: Colors; select: (item: ProgressItem) => void };
 
-export function ProjectDetail({ item, items, colors, select }: DetailProps) {
+export function ProjectDetail({ item, items, colors, select, scope }: DetailProps) {
   const muted = { color: colors.foregroundMuted, fontSize: 12 };
   function link(index: number, key: string, indent = 0) {
     const target = items[index];
@@ -55,6 +57,7 @@ export function ProjectDetail({ item, items, colors, select }: DetailProps) {
       {metadata.length > 0 && <Text selectable style={muted}>{metadata.join("   ")}</Text>}
     </View>
     {!!item.detail && <Section title="详情" colors={colors}><Markdown>{item.detail}</Markdown></Section>}
+    <Attachments {...{ item, colors, scope }} />
     {item.thread.length > 0 && <Section title="对话" colors={colors}>{item.thread.map((entry, i) =>
       <View key={i} style={{ borderLeftWidth: 2, borderColor: colors.accent, paddingLeft: 8 }}>
         <Text style={muted}>{entry.heading}</Text><Markdown>{entry.text}</Markdown>

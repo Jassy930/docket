@@ -50,7 +50,7 @@ export function attachmentLine(lang, { date, source, caption, path }) {
   return p.attachment + p.open + date + p.comma + source + p.close + p.colon + caption + " · " + path;
 }
 
-export function attachmentEntry(line) {
+export function attachmentFields(line) {
   for (const p of Object.values(protocol)) {
     const prefix = p.attachment + p.open;
     if (!line.startsWith(prefix)) continue;
@@ -62,11 +62,18 @@ export function attachmentEntry(line) {
     const source = meta.slice(10 + p.comma.length);
     const path = line.slice(split + 3);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !meta.startsWith(p.comma, 10) || !source) continue;
-    if (/[\\:]/.test(path) || path.split("/").some(part => !part || part === ".." || part === ".") ||
-        !/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) continue;
     return { date, source, caption: line.slice(end + p.close.length + p.colon.length, split), path };
   }
   return null;
+}
+
+export function attachmentEntry(line) {
+  const entry = attachmentFields(line);
+  if (!entry) return null;
+  const { path } = entry;
+  if (/[\\:]/.test(path) || path.split("/").some(part => !part || part === ".." || part === ".") ||
+      !/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return null;
+  return entry;
 }
 
 function translateMeta(meta, from, to) {

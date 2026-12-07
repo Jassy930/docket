@@ -1,6 +1,6 @@
 # Docket 的 Paseo 事项列表
 
-从侧栏打开“Docket”全屏列表，或在工作区的 Explorer 打开同名面板。面板优先显示当前项目。列表默认按文件分组并显示未完成事项，可切换到今天（含逾期）、全部或已完成。点开详情可读到引用的指令和分类对话，待验收事项会自动展开。
+从侧栏打开“Docket”全屏列表，或在工作区的 Explorer 打开同名面板。面板优先显示当前项目。列表默认按文件分组并显示未完成事项，可切换到今天（含逾期）、全部或已完成。点开详情可读到引用的指令和分类对话，待验收事项会自动展开。侧栏「项目进展」入口显示所有事项的附图总数，列表和进展页的事项行显示各自的附图数，详情中可查看缩略图和说明，点图可放大。
 
 侧栏的“项目进展”按项目汇总未完成事项、完成比例和各状态数量。点项目卡片筛选列表，再点一次恢复全部。选中事项可查看详情、对话、子事项和可跳转的上下游依赖；窄窗点“返回项目进展”回到列表。
 
@@ -10,9 +10,9 @@
 
 在空闲的 Paseo 会话里打开命令中心（⌘K 或 Ctrl+K），选择「设为 Docket 项目 leader」，再选项目。会话重载后收到上岗说明。手工修改角色标签后也要在空闲时重载会话；交接时可用 `paseo agent update <原会话 ID> --label todo.role=` 解除原角色。
 
-Claude、Codex 和 Antigravity 的 leader 可用 `docket_dispatch` 派发或续推，用 `docket_comment_done` 回复待处理评论。派发可指定 provider 或 `provider/model`，只给 provider 时使用它公布的默认模型。受管执行会话用 `docket_report` 向当前项目负责人汇报。其他 provider 的派发正文给出 `send_agent_prompt` 和派发时的 leader ID，交接后须更新汇报对象。
+Claude、Codex 和 Antigravity 的 leader 可用 `docket_dispatch` 派发或续推，用 `docket_comment_done` 回复待处理评论。派发可指定 provider 或 `provider/model`，只给 provider 时使用它公布的默认模型。受管执行会话用 `docket_report` 向当前项目负责人汇报。可同时传入 `image: { path, line, nth?, caption? }`，其中 `path` 是宿主上的图片绝对路径，`line` 是当前事项整行，重名事项用从 0 开始的 `nth` 区分。其他 provider 的派发正文给出 `send_agent_prompt` 和派发时的 leader ID，交接后须更新汇报对象。
 
-在 Paseo 的「设置 → 插件 → Docket」中可设置数据目录。留空时沿用宿主上的 Docket 默认目录与环境变量。插件从该目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化，也可手动刷新。
+在 Paseo 的「设置 → 插件 → Docket」中可设置数据目录。留空时沿用宿主上的 Docket 默认目录与环境变量。插件从该目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化，也可手动刷新。装有 Herdr 时，附图沿用 Herdr 的 `data/docket/attachments`，其余情况使用 Docket 数据目录下的 `attachments`。
 
 从仓库的 `paseo/` 目录安装：
 

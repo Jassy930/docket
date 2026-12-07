@@ -1,8 +1,12 @@
 import { defineRpc, defineSubscription, type RpcInput } from "@getpaseo/plugin";
 import { z } from "zod";
 
+const itemFile = z.string().regex(/^[^/\\]+\.md$/);
+
 export const item = z.object({
   key: z.string(),
+  file: z.string(),
+  attachments: z.array(z.object({ path: z.string(), caption: z.string(), date: z.string(), source: z.string() })),
   line: z.string(),
   nth: z.number().int().nonnegative(),
   title: z.string(),
@@ -23,6 +27,12 @@ export const item = z.object({
 
 export type Item = z.infer<typeof item>;
 
+export const readImage = defineRpc({
+  name: "read-image",
+  input: z.object({ file: itemFile, line: z.string(), nth: z.number().int().nonnegative(), name: z.string() }),
+  output: z.string(),
+});
+
 export const listItems = defineRpc({
   name: "list-items",
   input: z.object({ project: z.string().optional() }),
@@ -39,7 +49,7 @@ export const actOnItem = defineRpc({
   name: "act-on-item",
   input: z.object({
     dir: z.string(),
-    file: z.string().regex(/^[^/\\]+\.md$/),
+    file: itemFile,
     line: z.string(),
     nth: z.number().int().nonnegative(),
     action: z.enum(["toggle", "confirm", "accept", "reject", "comment", "decide"]),

@@ -1,8 +1,9 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { Text } from "react-native";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { AppointLeader } from "./client/appoint-leader";
 import { DataSettings } from "./client/settings";
-import { ItemsPanel, ItemsScreen } from "./client/items";
+import { ItemsPanel, ItemsScreen, useItemGroups } from "./client/items";
 import { ProjectsScreen } from "./client/projects";
 
 function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
@@ -15,8 +16,13 @@ function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
   );
 }
 
-function ProjectsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  return <SidebarRow icon="LayoutDashboard" active={currentScreen?.screenId === "projects"}
+function ProjectsLink({ currentScreen, openScreen, host, theme }: PluginSidebarItemProps) {
+  const { query } = useItemGroups(host.id);
+  const count = query.data?.reduce((sum, group) =>
+    group.items.reduce((n, item) => n + item.attachments.length, sum), 0) ?? 0;
+  return <SidebarRow icon="LayoutDashboard"
+    trailing={count > 0 && <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>附图 {count}</Text>}
+    active={currentScreen?.screenId === "projects"}
     onPress={() => openScreen({ screenId: "projects" })} />;
 }
 

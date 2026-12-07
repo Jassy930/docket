@@ -32,6 +32,7 @@ export function loadConfig(home, { create = false } = {}) {
   return {
     version: saved?.version ?? 1,
     lang,
+    dataHome: home,
     todoDir,
     hubSpace: saved?.hubSpace ?? "todo-hub",
     agents,

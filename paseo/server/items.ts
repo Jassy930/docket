@@ -1,22 +1,40 @@
 import { readFile, watch } from "node:fs/promises";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
 import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
-import type { Item, itemsChanged, listItems } from "../shared/items";
+import type { Item, itemsChanged, listItems, readImage } from "../shared/items";
 import { loadConfig, listFiles, parseFile, projectFile, keyOf, dueLabel, isDue,
-  threadEntry, threadHeading, ymd } from "./generated/core.js";
+  attachmentFields, findItem, resolveAttachmentDir, threadEntry, threadHeading, ymd } from "./generated/core.js";
 
-export function displayItem(item: ReturnType<typeof parseFile>[number], today: string, lang: string): Item {
+type ParsedItem = ReturnType<typeof parseFile>[number];
+
+function images(item: ParsedItem): Item["attachments"] {
+  // Herdr 还支持相对资源路径；Paseo 只读取附件目录的直接子文件。
+  return item.attachments.filter(({ path }: { path: string }) => !/[\\/]|\.\./.test(path));
+}
+
+export async function readItemImage(config: ReturnType<typeof loadConfig>, { file, line, nth, name }: RpcInput<typeof readImage>) {
+  const items = parseFile(file, await readFile(join(config.todoDir, file), "utf8"));
+  const item = findItem(items, line, nth, null, config.lang);
+  const image = images(item).find(image => image.path === name);
+  if (!image) throw new Error("此事项没有这张附图");
+  const bytes = await readFile(join(resolveAttachmentDir(config.dataHome), image.path));
+  const ext = extname(image.path).slice(1).toLowerCase();
+  const mime = ext === "svg" ? "svg+xml" : ext === "jpg" ? "jpeg" : ext;
+  return `data:image/${mime};base64,${bytes.toString("base64")}`;
+}
+
+export function displayItem(item: ParsedItem, today: string, lang: string): Item {
   const { title, done, indent, detail, prompt, thread, comments, flags, tags, due, agent } = item;
   const date = due ? dueLabel(due, today, lang) : null;
   return {
-    key: keyOf(item), line: item.line, nth: item.nth, title, done, indent, detail, flags, tags, due, agent,
+    key: keyOf(item), file: item.file, attachments: images(item), line: item.line, nth: item.nth, title, done, indent, detail, flags, tags, due, agent,
     dueText: date?.text ?? null,
     dueLevel: (date?.level ?? null) as Item["dueLevel"],
     isDue: isDue(item, today),
     pendingComments: comments.filter((comment: { done: boolean }) => !comment.done).length,
     // 对话行已经单独显示，引用区只保留原文中的指令。
-    prompt: prompt.split("\n").filter(line => !threadEntry(line)).join("\n"),
+    prompt: prompt.split("\n").filter(line => !threadEntry(line) && !attachmentFields(line)).join("\n"),
     thread: thread.map((entry: NonNullable<ReturnType<typeof threadEntry>>) => {
       const { kind, meta } = threadHeading(entry, lang);
       return { heading: `${kind} · ${meta}`, text: entry.text };
