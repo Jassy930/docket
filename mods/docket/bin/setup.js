@@ -44,7 +44,7 @@ function render(config) {
 function linkSkill(directory) {
   if (!existsSync(join(skillDir, "SKILL.md"))) throw Error("Run render-skill first.");
   const parent = resolve(directory);
-  const dest = join(parent, "herdr-todo");
+  const dest = join(parent, "docket");
   mkdirSync(parent, { recursive: true });
   try {
     symlinkSync(skillDir, dest, "dir");

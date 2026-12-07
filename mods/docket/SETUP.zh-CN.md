@@ -1,4 +1,4 @@
-# 帮用户安装 herdr-todo
+# 帮用户安装 docket
 
 [English](SETUP.md)。以下命令在同一个 shell 中执行，变量用用户选定的值。Herdr 桌面进程和安装用的 shell 须使用相同的应用目录和数据目录。如果读到的是**已安装 mod 中的本文件**，把 `MOD` 设为本文件所在目录，跳过第 2 步的复制。
 
@@ -10,18 +10,17 @@
 
 问要安装到哪个 Herdr 目录。先读 RECIPE 和源码，向用户说明 mod 会在目录外读写事项、归档和 agent 缓存，读取配置和 skill 版本，运行 Bun 脚本、hc 和 Herdr 命令，可以打开 agent 会话。投递时会读取 Alma 的本机休眠表，目标休眠时调用本机服务唤醒。与用户确认目标目录。
 
-新装和已有安装共用这两个目录变量。
+新装和已有安装共用同一个 Herdr 应用目录。
 
 ```sh
 APP=${HERDR_APP_HOME:-"$HOME/.config/herdr-app"}
-DATA=${HERDR_TODO_HOME:-"$HOME/.config/herdr-todo"}
 ```
 
 如果正在读安装目录里的引导，保留本文件所在目录为 `MOD`，运行 `herdr-app check "$MOD"`，退出码为 0 后直接进入第 3 步。全新安装从仓库根目录确定源路径。
 
 ```sh
-SRC="$PWD/mods/todo"
-NAME=todo
+SRC="$PWD/mods/docket"
+NAME=docket
 MOD="$APP/mods/$NAME"
 ```
 
@@ -31,9 +30,15 @@ MOD="$APP/mods/$NAME"
 mkdir -p "$APP/mods" && mkdir "$MOD" && cp -R "$SRC/." "$MOD/"
 ```
 
-目标已存在时 `mkdir "$MOD"` 会失败，先处理重名再继续。对安装副本运行 `herdr-app check "$MOD"`，确认退出码为 0。首次安装时，Herdr 会按 `mod.json` 的 `"place": "right"` 把事项侧栏加到当前个人布局的右侧。确认侧栏出现，再运行 `herdr-app status`，把返回的 `layout` 和实际安装的 mod 目录名记入安装汇报，供卸载时使用。
+目标已存在时 `mkdir "$MOD"` 会失败，先处理重名再继续。对安装副本运行 `herdr-app check "$MOD"`，确认退出码为 0。首次安装时，Herdr 会按 `mod.json` 的 `"place": "right"` 把 Docket 侧栏加到当前个人布局的右侧。确认侧栏出现，再运行 `herdr-app status`，把返回的 `layout` 和实际安装的 mod 目录名记入安装汇报，供卸载时使用。
 
 ## 3. 选择语言和事项目录
+
+读取 mod 实际使用的数据目录。默认路径为 `~/.config/docket`，可用 `DOCKET_HOME` 指定。
+
+```sh
+DATA=$(bun "$MOD/bin/data-home.js")
+```
 
 问用户要中文（`zh`）还是英文（`en`），事项放在数据目录下还是自己仓库里的专用目录。把 `TODO` 设为所选的绝对路径，默认 `TODO="$DATA/todo"`。
 
@@ -50,7 +55,7 @@ Herdr 中的项目改名后，把事项文件和已有的归档子目录一起�
 
 ## 4. 读取可用 agent
 
-请用户在目标机器上打开一次安装好的**事项侧栏**。远程项目还要在对应 space 的事项上打开 ▶ 菜单，然后读取刷新的缓存。
+请用户在目标机器上打开一次安装好的**Docket 侧栏**。远程项目还要在对应 space 的事项上打开 ▶ 菜单，然后读取刷新的缓存。
 
 ```sh
 cd "$MOD" && bun bin/setup.js status
@@ -101,7 +106,7 @@ cd "$MOD" && bun bin/setup.js render-skill
 
 ```sh
 bun bin/setup.js link-skill "$SKILLS"
-readlink "$SKILLS/herdr-todo"
+readlink "$SKILLS/docket"
 ```
 
 即使跳过链接，也要回读版本并让面板重新加载。
@@ -174,3 +179,8 @@ herdr-app check "$MOD"
 2. 在布局文件顶层的 `children` 数组中，删除 `content.mod` 与实际安装目录名完全相同的整个侧栏块。安装时改过名就用改后的名字，保留相邻块和其他布局设置。保存布局。对当前显示的布局，等 Herdr 重新加载并确认右侧栏已消失。如果还开着该 mod 的“项目进展”tab 或“新建事项”弹窗，也先关闭对应视图。
 3. 移除安装汇报里记录的 mod 目录。用 `readlink` 核对每个已安装的 skill 链接后，再用 `unlink` 解除链接。删除数据目录前备份要保留的事项和归档。数据目录外的事项文件和归档留在原处。
 4. 布局重新加载后，再运行 `herdr-app status`，确认 JSON 中为 `"errors": []`。若仍报 `mod … does not exist`，按实际安装名排查当前布局和安装汇报中的布局是否残留引用。汇报剩余错误和布局备份路径。
+
+## 从 herdr-todo 升级
+
+按第 9 步移除旧布局中的侧栏块和已安装的旧 mod，再按第 2 步安装 `mods/docket`。配置和事项留在原处。从新 mod 执行第 6 步，重新渲染说明中的路径。对每个 agent，先用 `readlink` 核对旧的 `herdr-todo` 链接，解除后建立 `docket` 链接。
+未设置 `DOCKET_HOME` 和 `HERDR_TODO_HOME`，且 `~/.config/docket` 不存在时，mod 和 Paseo 会继续使用已有的 `~/.config/herdr-todo` 目录。两个变量都设置时，优先使用 `DOCKET_HOME`。

@@ -1,5 +1,5 @@
 ---
-name: herdr-todo
+name: docket
 description: 在 Herdr 里记待办、查看或整理事项时使用。用户说“你来负责这个项目”“你是这个 space 的 leader”，或会话收到带 hc from= 的汇报、面板确认、拍板、评论、打回或验收通知时，读 roles/leader.md 的“上岗清单”。
 metadata:
   version: "{{VERSION}}"

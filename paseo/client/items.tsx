@@ -6,7 +6,7 @@ import { listItems } from "../shared/items";
 export function ItemsScreen({ theme: { colors }, layout, host }: PluginScreenProps) {
   const readItems = useRpc(listItems);
   const query = useQuery({
-    queryKey: ["herdr-todo", host.id, "list-items"],
+    queryKey: ["docket", host.id, "list-items"],
     queryFn: () => readItems({}),
     retry: false,
   });

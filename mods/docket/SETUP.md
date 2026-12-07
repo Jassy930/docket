@@ -1,4 +1,4 @@
-# Install herdr-todo with the user
+# Install docket with the user
 
 [中文](SETUP.zh-CN.md). Use the same shell for these steps. Replace variables with the user's choices. The Herdr desktop process and your shell must use the same app and data homes. If reading this **inside the installed mod**, set `MOD` to this file's directory and skip the copy in step 2.
 
@@ -10,18 +10,17 @@ Ask which machine runs the Herdr window. There, run `bun --version`, `hc --versi
 
 Ask where to add it. Before copying, read the recipe and source files. Explain that the panel writes tasks, archives and the agent cache outside the mod, and reads the config and rendered skill. It runs Bun helpers, hc and Herdr commands, can open agent sessions, and reads Alma’s local sleep table to wake a sleeping recipient through the loopback service before delivery. Confirm the destination with the user.
 
-Both installation paths use these two directories.
+Both installation paths use the same Herdr app directory.
 
 ```sh
 APP=${HERDR_APP_HOME:-"$HOME/.config/herdr-app"}
-DATA=${HERDR_TODO_HOME:-"$HOME/.config/herdr-todo"}
 ```
 
 Already reading the installed guide? Keep its directory as `MOD`, run `herdr-app check "$MOD"` and continue at step 3 on exit 0. For a new install, the repository root supplies the source folder.
 
 ```sh
-SRC="$PWD/mods/todo"
-NAME=todo
+SRC="$PWD/mods/docket"
+NAME=docket
 MOD="$APP/mods/$NAME"
 ```
 
@@ -31,9 +30,15 @@ If the name is taken, choose an unused `NAME` and reset `MOD="$APP/mods/$NAME"`.
 mkdir -p "$APP/mods" && mkdir "$MOD" && cp -R "$SRC/." "$MOD/"
 ```
 
-An existing directory makes `mkdir "$MOD"` fail. Stop and resolve the name before continuing. Run `herdr-app check "$MOD"` on the installed folder and require exit 0. On first install, Herdr reads `"place": "right"` from `mod.json` and adds the Tasks sidebar to the right of the current personal layout. Confirm it appears, then run `herdr-app status`. Record its `layout` field and the installed mod folder name for removal.
+An existing directory makes `mkdir "$MOD"` fail. Stop and resolve the name before continuing. Run `herdr-app check "$MOD"` on the installed folder and require exit 0. On first install, Herdr reads `"place": "right"` from `mod.json` and adds the Docket sidebar to the right of the current personal layout. Confirm it appears, then run `herdr-app status`. Record its `layout` field and the installed mod folder name for removal.
 
 ## 3. Choose the language and task directory
+
+Read the data directory used by the mod. The default is `~/.config/docket`; set `DOCKET_HOME` to override it.
+
+```sh
+DATA=$(bun "$MOD/bin/data-home.js")
+```
 
 Ask for English (`en`) or Chinese (`zh`) and a dedicated directory for tasks in the data home or the user's repository. Set `TODO` to the chosen absolute path. The default is `TODO="$DATA/todo"`.
 
@@ -50,7 +55,7 @@ When renaming a Herdr space, rename its file and any archive directory as well. 
 
 ## 4. Discover available agents
 
-Ask the user to open the installed Tasks **sidebar** once on the target machine. For a remote project open the ▶ menu on an item in that space. Read the refreshed cache.
+Ask the user to open the installed Docket **sidebar** once on the target machine. For a remote project open the ▶ menu on an item in that space. Read the refreshed cache.
 
 ```sh
 cd "$MOD" && bun bin/setup.js status
@@ -101,7 +106,7 @@ Run the following pair for each verified directory.
 
 ```sh
 bun bin/setup.js link-skill "$SKILLS"
-readlink "$SKILLS/herdr-todo"
+readlink "$SKILLS/docket"
 ```
 
 Read back the version and reload the panel even when no links were requested.
@@ -174,3 +179,8 @@ Report the installed mod path, config and cache, actual task and archive locatio
 2. In the layout file's top-level `children` array, remove the entire sidebar block whose `content.mod` exactly matches the installed folder name (including any rename). Preserve its siblings and other layout settings. Save the layout. For the active layout, wait for Herdr to reload and the sidebar to disappear. If its Progress tab or quick-add dialog is open, close that view too.
 3. Remove the recorded mod directory. For each installed skill link, confirm the target with `readlink`, then `unlink` it. Back up wanted tasks and archives before deleting the data home. External task files and archives stay at their chosen locations.
 4. Run `herdr-app status` again after the reload and confirm the JSON contains `"errors": []`. If it reports `mod … does not exist`, check the active and recorded layouts for any remaining reference to the installed name. Report any remaining errors and the layout backup path.
+
+## Upgrading from herdr-todo
+
+Follow step 9 to remove the old sidebar block and installed mod, then install `mods/docket` using step 2. Keep your config and tasks in place. Run step 6 from the new mod to refresh the paths in the guides. For each agent, check the old `herdr-todo` link with `readlink`, unlink it and create the `docket` link.
+If neither `DOCKET_HOME` nor `HERDR_TODO_HOME` is set and `~/.config/docket` does not exist, both the mod and Paseo keep using an existing `~/.config/herdr-todo` directory. When both variables are set, `DOCKET_HOME` wins.

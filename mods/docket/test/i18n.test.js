@@ -36,8 +36,12 @@ test("resolving mixed-language comments uses the selected language and preserves
 test("host manifest titles match both panel languages", async () => {
   const manifest = await Bun.file(join(import.meta.dir, "../mod.json")).json();
   const bilingual = (key) => `${ui.zh[key]} / ${ui.en[key]}`;
-  expect(manifest.title).toBe(bilingual("tasks"));
+  expect(manifest.title).toBe("Docket");
+  expect(ui.zh.tasks).toBe(manifest.title);
+  expect(ui.en.tasks).toBe(manifest.title);
   expect(manifest.palette.map((item) => item.title)).toEqual([bilingual("newTask"), bilingual("projects")]);
+  expect(manifest.palette[0].args.name).toBe("docket");
+  expect(manifest.palette[1].args.mod).toBe("docket");
   expect(manifest.palette[1].args.name).toBe(bilingual("projects"));
 });
 

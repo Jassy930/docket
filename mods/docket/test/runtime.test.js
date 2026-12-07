@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "../todo.js";
@@ -26,7 +26,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "todo-test-"));
   data = join(root, "配置 文件");
   mkdirSync(join(data, "todo"), { recursive: true });
-  env = { ...process.env, HOME: root, LANG: "zh_CN.UTF-8", HERDR_TODO_HOME: data, ALMA_HERDR_SHARED_DIR: join(root, "sleep"), PATH: `${root}:${process.env.PATH}` };
+  env = { ...process.env, HOME: root, LANG: "zh_CN.UTF-8", DOCKET_HOME: data, ALMA_HERDR_SHARED_DIR: join(root, "sleep"), PATH: `${root}:${process.env.PATH}` };
   // 这些命令只读写临时目录里的模拟会话。
   const stub = `#!/usr/bin/env bun
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -79,7 +79,32 @@ async function cache(machine, entries) {
     (p, text) => Bun.write(p, text));
 }
 
-test("缺少配置时数据随 HERDR_TODO_HOME 走，局部配置补齐嵌套默认值", () => {
+test("数据目录优先使用环境变量，只读选择新旧默认目录", () => {
+  const current = join(root, ".config/docket");
+  const legacy = join(root, ".config/herdr-todo");
+  const selected = () => {
+    const result = cli("data-home");
+    expect(result.code).toBe(0);
+    return result.out.trim();
+  };
+  delete env.DOCKET_HOME;
+  delete env.HERDR_TODO_HOME;
+  expect(selected()).toBe(current);
+  expect(existsSync(join(root, ".config"))).toBe(false);
+  mkdirSync(legacy, { recursive: true });
+  expect(selected()).toBe(legacy);
+  expect(existsSync(current)).toBe(false);
+  expect(readdirSync(legacy)).toEqual([]);
+  mkdirSync(current);
+  expect(selected()).toBe(current);
+  env.HERDR_TODO_HOME = data;
+  expect(selected()).toBe(data);
+  env.DOCKET_HOME = "~/overridden";
+  expect(selected()).toBe(join(root, "overridden"));
+  expect(existsSync(join(root, "overridden"))).toBe(false);
+});
+
+test("缺少配置时数据随 DOCKET_HOME 走，局部配置补齐嵌套默认值", () => {
   let result = JSON.parse(cli("config").out);
   expect(result.config.todoDir).toBe(join(data, "todo"));
   expect(result.cacheFile).toBe(join(data, "agents.json"));
@@ -442,6 +467,7 @@ test("setup renders both vocabularies and reports missing, outdated and matching
     save("config.json", { lang, todoDir: "custom tasks", hubSpace: "library" });
     expect(cli("setup", "render-skill").code).toBe(0);
     const first = readGuides();
+    expect(first[0]).toContain("\nname: docket\n");
     const all = first.join("\n");
     expect(all).not.toContain("{{");
     for (const tag of Object.values(protocol[lang].tags)) expect(all).toContain("#" + tag);
@@ -488,7 +514,7 @@ test("link-skill is repeatable and preserves an occupied destination", () => {
   expect(cli("setup", "link-skill", directory).code).toBe(1);
   expect(cli("setup", "render-skill").code).toBe(0);
   for (let i = 0; i < 2; i++) expect(cli("setup", "link-skill", directory).code).toBe(0);
-  const link = join(directory, "herdr-todo");
+  const link = join(directory, "docket");
   expect(readlinkSync(link)).toBe(join(data, "skill"));
   rmSync(link);
   writeFileSync(link, "keep");
@@ -613,7 +639,7 @@ test("panel cleanup previews candidates when disabled and closes eligible tabs b
       panel.config = JSON.parse(cli("config").out).config;
       await panel.archiveAndCleanup();
       const [prefix, json] = log.mock.lastCall;
-      expect(prefix).toBe("todo: cleanup");
+      expect(prefix).toBe("docket: cleanup");
       const report = JSON.parse(json);
       const preview = policy.autoCleanup === false;
       expect(report.dryRun).toBe(preview);

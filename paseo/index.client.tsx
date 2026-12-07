@@ -13,7 +13,7 @@ function ItemsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  client.addScreen({ id: "items", title: "事项", Component: ItemsScreen });
-  client.addSidebarHeaderItem({ id: "items", title: "事项", Component: ItemsLink });
+  client.addScreen({ id: "items", title: "Docket", Component: ItemsScreen });
+  client.addSidebarHeaderItem({ id: "items", title: "Docket", Component: ItemsLink });
   return () => {};
 }

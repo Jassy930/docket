@@ -1,4 +1,4 @@
-# Herdr Tasks
+# Docket
 
 A right sidebar keeps your Markdown to-dos beside your terminal. Record a task, give it to an agent in its project space, read the result and accept it. A full-width progress tab shows which projects need a decision and what becomes available after a task is finished.
 
@@ -20,7 +20,7 @@ The dispatch menu offers installed agents for the target machine, continuation i
 
 ## Built from
 
-One mod, `mods/todo/`, docks on the right. Its manifest contributes the quick-add palette command (`mod.open`) and progress tab (`tab.new` with `props.view="projects"`). The default view is a vertical panel, the overlay is a dialog, and the board is a card strip over a two-column split. It ships no layout, key bindings, external art or dependent mods. Use native GPUI flex blocks, themed text, input states and glyphs.
+One mod, `mods/docket/`, docks on the right. Its manifest contributes the quick-add palette command (`mod.open`) and progress tab (`tab.new` with `props.view="projects"`). The default view is a vertical panel, the overlay is a dialog, and the board is a card strip over a two-column split. It ships no layout, key bindings, external art or dependent mods. Use native GPUI flex blocks, themed text, input states and glyphs.
 
 `main.js` uses Herdr's `spaces`, `agents`, `focused`, `knownAgents`, `appHome`, file reads/writes, folder watching, badges and notifications. It runs `agent.focus`, `space.select`, `tab.select` and `tab.new`. `projects.js` draws the board. `todo.js` parses and edits Markdown. `i18n.js` supplies both protocol vocabularies and UI strings. `agents.js` keeps per-machine launch data. Through `exec` and `hc`, Bun helpers find owners, launch or continue work, handle comments and decisions, archive completed blocks and clean up eligible managed tabs. They call the local `hc` and `herdr-app` CLIs. Before messaging a sleeping recipient, the delivery helper reads Alma’s local sleep record and calls its loopback wake endpoint.
 

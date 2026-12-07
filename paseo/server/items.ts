@@ -1,11 +1,9 @@
 import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { parseFile } from "./generated/parser.js";
+import { resolveDataHome, expandHome, parseFile } from "./generated/parser.js";
 
 async function readTodoDir() {
-  const home = homedir();
-  const path = join(home, ".config", "herdr-todo", "config.json");
+  const path = join(resolveDataHome(), "config.json");
   try {
     const config = JSON.parse(await readFile(path, "utf8"));
     if (config === null || typeof config !== "object" || Array.isArray(config))
@@ -13,8 +11,7 @@ async function readTodoDir() {
     if ("todoFile" in config) throw new Error("旧版 todoFile 配置需要迁移到 todoDir");
     const dir = config.todoDir ?? "todo";
     if (typeof dir !== "string" || !dir.trim()) throw new Error("todoDir 应为非空路径");
-    if (dir === "~") return home;
-    return dir.startsWith("~/") ? join(home, dir.slice(2)) : resolve(dirname(path), dir);
+    return resolve(dirname(path), expandHome(dir));
   } catch (error) {
     throw new Error(`无法读取事项配置 ${path}（${error instanceof Error ? error.message : error}）`);
   }

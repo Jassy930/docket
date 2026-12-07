@@ -12,7 +12,7 @@ import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
 
-const MOD_NAME = "todo";
+const MOD_NAME = "docket";
 const deliveryTimeout = 200_000; // 包含 Alma 恢复、agent 启动和 hc 等待输入框空闲的时间。
 
 const FILTERS = [
@@ -117,9 +117,9 @@ export default class Todo extends View {
         const args = [`${this.dir}/bin/${script}.js`];
         if (script === "cleanup" && this.config.policy.autoCleanup !== true) args.push("--dry-run");
         const r = await exec("bun", args, { cwd: this.dir, timeout: 30_000 });
-        if (r.code !== 0) console.log(`todo: ${script} failed`, r.stderr || r.stdout);
-        else if (script === "cleanup") console.log("todo: cleanup", r.stdout.trim());
-      } catch (e) { console.log(`todo: ${script} failed`, e); }
+        if (r.code !== 0) console.log(`${MOD_NAME}: ${script} failed`, r.stderr || r.stdout);
+        else if (script === "cleanup") console.log(`${MOD_NAME}: cleanup`, r.stdout.trim());
+      } catch (e) { console.log(`${MOD_NAME}: ${script} failed`, e); }
     }
   }
 

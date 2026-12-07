@@ -1,16 +1,12 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { ui } from "../i18n.js";
 import { cutItem, parseFile, projectFile } from "../todo.js";
 import manifest from "../mod.json";
+import { resolveDataHome, expandHome } from "./data-home.js";
 
 const language = (value) => (value ?? process.env.LANG ?? "").startsWith("zh") ? "zh" : "en";
-
-function expandHome(path) {
-  if (path === "~") return homedir();
-  return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
-}
 
 function readJson(path, lang = language()) {
   try {
@@ -21,7 +17,7 @@ function readJson(path, lang = language()) {
   }
 }
 
-const dataHome = resolve(expandHome(process.env.HERDR_TODO_HOME || "~/.config/herdr-todo"));
+const dataHome = resolveDataHome();
 export const cacheFile = join(dataHome, "agents.json");
 export const localMachine = hostname();
 export const configFile = join(dataHome, "config.json");

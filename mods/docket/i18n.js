@@ -99,7 +99,7 @@ export function wakeMessages(lang, leaderGuide) {
 
 export const ui = {
   zh: {
-    tasks: "事项",
+    tasks: "Docket",
     newTask: "新建事项",
     projects: "项目进展",
     progress: "进展",
@@ -133,7 +133,7 @@ export const ui = {
     now: "刚刚",
     openBoard: "在新 tab 里打开项目进展",
     unconfigured: "未配置",
-    setupPrompt: (dir) => `请按 ${dir}/SETUP.zh-CN.md 帮我配置 herdr-todo。`,
+    setupPrompt: (dir) => `请按 ${dir}/SETUP.zh-CN.md 帮我配置 docket。`,
     renderNeeded: "skill 需要重新渲染",
     clickToCopy: "点击复制",
     groupTip: "按 space 分组",
@@ -251,7 +251,7 @@ export const ui = {
     askLiaison: (title, script, token, guide) => `新的待拍板事项：「${title}」。请用 bun "${script}" list --space "${token}" 查看事项。${guideSection("zh", guide, "待拍板事项")}`,
   },
   en: {
-    tasks: "Tasks",
+    tasks: "Docket",
     newTask: "New task",
     projects: "Project progress",
     progress: "Progress",
@@ -285,7 +285,7 @@ export const ui = {
     now: "Just now",
     openBoard: "Open project progress in a tab",
     unconfigured: "Not configured",
-    setupPrompt: (dir) => `Please configure herdr-todo using ${dir}/SETUP.md.`,
+    setupPrompt: (dir) => `Please configure docket using ${dir}/SETUP.md.`,
     renderNeeded: "Render the skill again",
     clickToCopy: "Click to copy",
     groupTip: "Group by space",

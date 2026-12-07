@@ -1,8 +1,8 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "place": "right",
   "size": 320,
-  "title": "事项 / Tasks",
+  "title": "Docket",
   "overlay": {
     "kind": "dialog",
     "width": 440
@@ -12,7 +12,7 @@
       "title": "新建事项 / New task",
       "command": "mod.open",
       "args": {
-        "name": "todo"
+        "name": "docket"
       },
       "words": "todo new task 待办 事项 新增"
     },
@@ -20,7 +20,7 @@
       "title": "项目进展 / Project progress",
       "command": "tab.new",
       "args": {
-        "mod": "todo",
+        "mod": "docket",
         "props": {
           "view": "projects"
         },

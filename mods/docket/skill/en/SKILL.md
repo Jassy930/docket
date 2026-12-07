@@ -1,5 +1,5 @@
 ---
-name: herdr-todo
+name: docket
 description: Use to record or review Herdr tasks. When the user says “take charge of this project” or “you are the leader of this space”, or the session receives an hc from= report or a panel confirmation, decision, comment, return or acceptance message, read “Taking ownership” in roles/leader.md.
 metadata:
   version: "{{VERSION}}"

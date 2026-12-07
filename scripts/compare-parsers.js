@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { parse } from "../mods/todo/todo.js";
-import { protocol } from "../mods/todo/i18n.js";
+import { parse } from "../mods/docket/todo.js";
+import { protocol } from "../mods/docket/i18n.js";
 
 const directory = process.argv[2];
 if (!directory) throw Error("Usage: bun scripts/compare-parsers.js <legacy-repository>");

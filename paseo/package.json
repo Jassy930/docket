@@ -1,5 +1,5 @@
 {
-  "name": "herdr-todo-paseo",
+  "name": "docket-paseo",
   "private": true,
   "scripts": {
     "build": "bun build build/parser.js --target=node --outfile=server/generated/parser.js",

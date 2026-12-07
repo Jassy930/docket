@@ -1,4 +1,4 @@
-# herdr-todo
+# docket
 
 [English](README.md)
 
@@ -17,12 +17,12 @@ Herdr 的事项侧栏，每个项目一个 Markdown 文件。可以记待办、�
 
 把仓库目录和下面这句话交给你的 agent。
 
-> 请按仓库里的 mods/todo/SETUP.zh-CN.md 帮我安装 herdr-todo。先问我用哪种语言、事项放在哪里、要用哪些 agent。
+> 请按仓库里的 mods/docket/SETUP.zh-CN.md 帮我安装 docket。先问我用哪种语言、事项放在哪里、要用哪些 agent。
 
-引导会检查 Bun、Herdr 和 hc，读取本机可用的 agent，再按你的选择配置。权限默认沿用各 agent 的设置。真实冒烟测试会单独征求同意。如果面板已经装好，点击“未配置”下方的安装指令即可复制给 agent。[安装引导](mods/todo/SETUP.zh-CN.md)
+引导会检查 Bun、Herdr 和 hc，读取本机可用的 agent，再按你的选择配置。权限默认沿用各 agent 的设置。真实冒烟测试会单独征求同意。如果面板已经装好，点击“未配置”下方的安装指令即可复制给 agent。[安装引导](mods/docket/SETUP.zh-CN.md)
 
 ## 卸载
 
-按安装汇报找到个人布局，先备份布局文件并移除事项侧栏块。等侧栏消失后，再移除安装的 mod 文件夹，并用 `readlink` 核对后解除各个 skill 目录里本次建立的 `herdr-todo` 链接。要保留事项就先备份各项目文件和事项目录下的 `archive/`，再移除数据目录（默认 `~/.config/herdr-todo`，可用 `HERDR_TODO_HOME` 指定）。自己放在数据目录外的事项文件和归档会留在原处。最后运行 `herdr-app status`，确认 `"errors": []`。[卸载步骤](mods/todo/SETUP.zh-CN.md#9-汇报与卸载说明)
+按安装汇报找到个人布局，先备份布局文件并移除 Docket 侧栏块。等侧栏消失后，再移除安装的 mod 文件夹，并用 `readlink` 核对后解除各个 skill 目录里本次建立的 `docket` 链接。要保留事项就先备份各项目文件和事项目录下的 `archive/`，再移除安装汇报中记录的数据目录（默认 `~/.config/docket`，可用 `DOCKET_HOME` 指定）。自己放在数据目录外的事项文件和归档会留在原处。最后运行 `herdr-app status`，确认 `"errors": []`。[卸载步骤](mods/docket/SETUP.zh-CN.md#9-汇报与卸载说明)
 
 [MIT 许可证](LICENSE)
