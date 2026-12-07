@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { useAgent } from "@getpaseo/plugin/client";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -13,6 +14,12 @@ function Badge({ label, color, colors }: { label: string; color: string; colors:
       <Text style={{ color, fontSize: 12 }}>{label}</Text>
     </View>
   );
+}
+
+function AgentBadge({ id, colors }: { id: string; colors: Colors }) {
+  const state = useAgent(id, agent => agent.attentionReason === "permission" ? "等待授权"
+    : agent.status === "running" ? "工作中" : agent.status === "idle" ? "空闲" : agent.status);
+  return <Badge label={`agent:${id}${state ? ` · ${state}` : ""}`} color={state === "工作中" ? colors.accent : colors.foregroundMuted} colors={colors} />;
 }
 
 export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submit }: {
@@ -50,7 +57,8 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
           {item.flags.map(flag => <Badge key={flag} label={`#${flag}`} color={flagColors[flag]} colors={colors} />)}
           {item.tags.map((tag, i) => <Badge key={`tag-${i}`} label={`#${tag}`} color={muted} colors={colors} />)}
           {item.pendingComments > 0 && <Badge label={`${item.pendingComments} 条待处理评论`} color={colors.statusWarning} colors={colors} />}
-          {item.agent && <Badge label={/^t[0-9a-z]+$/.test(item.agent) ? `Herdr 会话 ${item.agent}` : `agent:${item.agent}`} color={muted} colors={colors} />}
+          {item.agent && (/^t[0-9a-z]+$/.test(item.agent) ? <Badge label={`Herdr 会话 ${item.agent}`} color={muted} colors={colors} />
+            : <AgentBadge id={item.agent} colors={colors} />)}
           {!grouped && <Badge label={file} color={muted} colors={colors} />}
         </View>
         <ItemActions {...{ item, target, colors, compact, busy, submit }} />

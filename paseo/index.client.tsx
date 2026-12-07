@@ -1,5 +1,6 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { AppointLeader } from "./client/appoint-leader";
 import { DataSettings } from "./client/settings";
 import { ItemsPanel, ItemsScreen } from "./client/items";
 import { ProjectsScreen } from "./client/projects";
@@ -20,6 +21,10 @@ function ProjectsLink({ currentScreen, openScreen }: PluginSidebarItemProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
+  client.addCommandCenterItem({ id: "appoint-leader", title: "设为 Docket 项目 leader", icon: "UserCheck", context: "agent",
+    onSelect: ({ agent, openScreen }) => openScreen({ screenId: "appoint-leader", params: { agentId: agent.id, title: agent.title ?? "" } }),
+  });
+  client.addScreen({ id: "appoint-leader", title: "设为 Docket 项目 leader", Component: AppointLeader });
   client.addSettingsScreen({ id: "data", title: "数据目录", icon: "Folder", Component: DataSettings });
   client.addScreen({ id: "items", title: "Docket", Component: ItemsScreen });
   client.addWorkspacePanel({ id: "items", title: "Docket", icon: "ListChecks", locations: ["explorer"], Component: ItemsPanel });

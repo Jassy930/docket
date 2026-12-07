@@ -8,6 +8,10 @@
 
 事项列表支持勾选、确认、验收、打回、评论和拍板。打回、评论和拍板可填写内容。操作后，列表上方分别显示写入结果、通知对象或未通知原因。
 
+在空闲的 Paseo 会话里打开命令中心（⌘K 或 Ctrl+K），选择「设为 Docket 项目 leader」，再选项目。会话重载后收到上岗说明。手工修改角色标签后也要在空闲时重载会话；交接时可用 `paseo agent update <原会话 ID> --label todo.role=` 解除原角色。
+
+Claude、Codex 和 Antigravity 的 leader 可用 `docket_dispatch` 派发或续推，用 `docket_comment_done` 回复待处理评论。派发可指定 provider 或 `provider/model`，只给 provider 时使用它公布的默认模型。受管执行会话用 `docket_report` 向当前项目负责人汇报。其他 provider 的派发正文给出 `send_agent_prompt` 和派发时的 leader ID，交接后须更新汇报对象。
+
 在 Paseo 的「设置 → 插件 → Docket」中可设置数据目录。留空时沿用宿主上的 Docket 默认目录与环境变量。插件从该目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化，也可手动刷新。
 
 从仓库的 `paseo/` 目录安装：
@@ -16,6 +20,6 @@
 paseo plugin install "$PWD"
 ```
 
-从 Git 的 `:paseo` 子目录安装时，宿主直接加载仓库里的 `server/generated/core.js`。修改 `mods/docket/` 中的共用逻辑后，在完整仓库的 `paseo/` 目录运行 `bun run build`，将更新的产物一起提交。本机开发时可用 `bun install` 安装类型依赖，运行 `bun run typecheck` 检查类型，并用 `paseo plugin reload docket` 重载插件。
+从 Git 的 `:paseo` 子目录安装时，宿主直接加载仓库里的 `server/generated/core.js`。修改 `mods/docket/` 中的共用逻辑或 `paseo/roles/` 中的角色说明后，在完整仓库的 `paseo/` 目录运行 `bun run build`，将更新的产物一起提交。本机开发时可用 `bun install` 安装类型依赖，运行 `bun run typecheck` 检查类型，并用 `paseo plugin reload docket` 重载插件。
 
 卸载命令为 `paseo plugin remove docket`。

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build build/core.js --target=node --outfile=server/generated/core.js",
+    "build": "bun build build/core.js --loader .md:text --target=node --outfile=server/generated/core.js",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -7,6 +7,7 @@ import { readProjects } from "./server/projects";
 import { runAction } from "./server/actions";
 import { createHost } from "./server/host";
 import { expandHome, loadConfig, resolveDataHome } from "./server/generated/core.js";
+import { registerLeader } from "./server/leader";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(dataSettings);
@@ -17,6 +18,7 @@ export default function contribute(server: PluginServerContext) {
     return loadConfig(home ? expandHome(home) : resolveDataHome(), { create: false });
   }
 
+  registerLeader(server, config);
   server.handle(listItems, async input => readGroups(await config(), input));
   server.handle(itemsChanged, async (_, context) => watchItems((await config()).todoDir, context));
   server.handle(projectProgress, async (_, context) => readProjects(await config(), context));
