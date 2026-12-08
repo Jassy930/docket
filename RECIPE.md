@@ -6,7 +6,7 @@ A right sidebar keeps your Markdown to-dos beside your terminal. Record a task, 
 
 ## What you see
 
-The 320 px sidebar starts with a title, open count and Progress button. Below it sit a 32 px entry field, Today / Open / All / Done filters, a grouping switch and a scrolling list. A setup or skill-version notice appears above the entry field when needed. Each row has a 14 px round checkbox, title, expandable detail, status chips, due date and actions. Checked titles are dimmed and struck through. Use the window's theme for chrome, foreground, accent and status colors, 13 px body type and 11–12 px chips.
+The 320 px sidebar starts with a title, open count and Progress button. Below it sit a 32 px entry field, Pending / Recent / Projects tabs and a scrolling list. A setup or skill-version notice appears above the entry field when needed. Each row has a 14 px round checkbox, title, expandable detail, status chips, due date and actions. Checked titles are dimmed and struck through. Use the window's theme for chrome, foreground, accent and status colors, 13 px body type and 11–12 px chips.
 
 The quick-add dialog is 440 px wide. The progress tab has 280 px project cards with segmented bars across the top, a flexible list of 30 px rows on the left and a 560 px inspector on the right. The inspector shows the selected task's details, conversation, instructions, prerequisites, dependents and subtasks.
 
@@ -16,7 +16,7 @@ Enter appends a task to the current project file or to `_inbox.md` when no space
 
 Working and blocked sessions show their theme status colors. Done and idle sessions have distinct sidebar labels. A nonworking, unblocked session on an open task turns warning-colored after two hours. Missing sessions are dimmed. On the board the active symbol spins, blocked items have a dot, review a diamond and waiting a pause symbol. A checked task shows a tick. Worker completion leaves the task open for the user's review.
 
-The dispatch menu offers installed agents for the target machine, continuation in the original session, or linking an existing session without a message. Confirmation releases a held item. Accept marks it complete and wakes the owner. Returning it records feedback and tries the original worker. Comments and replies appear in the conversation. The sidebar badges due or flagged tasks and notifies on new replies. Click a project card to filter, a row to inspect, or a dependency to navigate. Hover a linked row to highlight its dependency chain and dim unrelated rows.
+The dispatch menu offers installed agents for the target machine, continuation in the original session, or linking an existing session without a message. Confirmation releases a held item. Accept marks it complete and wakes the owner. Returning it records feedback and tries the original worker. Comments and replies appear in the conversation. The sidebar badge counts pending tasks and notifies on new replies. Click a project card to filter, a row to inspect, or a dependency to navigate. Hover a linked row to highlight its dependency chain and dim unrelated rows.
 
 ## Built from
 
@@ -37,6 +37,6 @@ Use the exact Markdown line, indentation and file-local occurrence index to dist
 ## Done when
 
 - On a fresh install the sidebar offers a copyable setup instruction. After setup, its task directory and installed-agent menu match the user's choices. Re-rendering produces the same skill and role files.
-- A task added with Enter appears in Markdown and survives a reload. A task edited in the file updates the panel. Filtering or grouping preserves the task. Quick-add closes after saving.
+- A task added with Enter appears in Markdown and survives a reload. A task edited in the file updates the panel. Switching tabs or expanding completed tasks preserves the task. Quick-add closes after saving.
 - A card filters its project, a linked row highlights its upstream and downstream tasks, and selecting a related item updates the inspector.
 - Both language configurations pass the mod check. A consented live dispatch reaches the chosen worker, its report reaches the owner, and accepting the result checks and dates the task.

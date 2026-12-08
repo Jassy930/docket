@@ -7,20 +7,13 @@ import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
   props, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
-import { parseFile, projectFile, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf } from "./todo.js";
+import { parseFile, projectFile, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
 
 const MOD_NAME = "docket";
 const deliveryTimeout = 200_000; // 包含 Alma 恢复、agent 启动和 hc 等待输入框空闲的时间。
-
-const FILTERS = [
-  ["today", (it, today) => isDue(it, today)],
-  ["open", (it) => !it.done],
-  ["all", () => true],
-  ["done", (it) => it.done],
-];
 
 const STATUS = { working: "working", blocked: "blocked", done: "finished", idle: "idle", error: "error" };
 
@@ -45,8 +38,9 @@ export default class Todo extends View {
     this.busy = new Set(); // 正在派发的事项，防连点
     this.open = new Set(); // 展开了详情的事项
     this.picking = null; // 正在选 agent 的事项
-    this.filter = localStorage.getItem("filter") ?? "open";
-    this.grouped = localStorage.getItem("grouped") !== "0"; // 默认按 space 分组
+    const savedFilter = localStorage.getItem("filter");
+    this.filter = Object.hasOwn(ui.en.tabs, savedFilter) ? savedFilter : "pending";
+    this.expandedProjects = new Set(JSON.parse(localStorage.getItem("expandedProjects") ?? "[]"));
     if (checking()) {
       this.checkInputs = {};
       for (const lang of Object.keys(ui)) {
@@ -288,13 +282,13 @@ export default class Todo extends View {
     });
   }
 
-  // 角标 = 今天到期 + 已过期 + 需要你处理（带状态标签）的数量；新出现的合并成一条通知。
+  // 角标与待处理列表一致；新到期或新增状态标签时合并提醒。
   check() {
     if (checking() || !this.isPanel) return;
     const items = this.items();
     const due = items.filter((it) => isDue(it, this.today));
     const asks = items.filter(needsYou);
-    const n = new Set([...due, ...asks]).size;
+    const n = items.filter(it => pendingPriority(it, this.today) !== null).length;
     const badge = n ? String(n) : null;
     if (badge !== this.badge) { this.badge = badge; setBadge(badge); }
     this.notifyReplies(items);
@@ -441,8 +435,8 @@ export default class Todo extends View {
   renderPanel(t) {
     const all = this.items();
     const open = all.filter((it) => !it.done).length;
-    const keep = FILTERS.find(([k]) => k === this.filter)?.[1] ?? (() => true);
-    const items = all.filter((it) => keep(it, this.today));
+    const views = itemViews(all, this.today, addr => this.ages.get(addr)?.ms ?? 0);
+    const counts = { pending: views.pending.length, recent: views.recent.length, project: all.length };
     const ctx = { spaces: spaces(), agents: new Map(agents().map((a) => [a.address, a])) };
     const configured = this.config.configured;
     const shellDir = "'" + this.dir.replaceAll("'", "'\\''") + "'";
@@ -470,47 +464,52 @@ export default class Todo extends View {
           .child(div().id("setup-instruction").text_size(12).text_color(t.accent).cursor_pointer()
             .tooltip(this.ui.clickToCopy).on_click((_e, cx) => cx.write_to_clipboard(setupText)).child(setupText))))
       .child(div().px(10).pb(8).child(this.field(t)))
-      .child(h_flex().px(10).pb(6).gap(4).children(FILTERS.map(([k, f]) => {
-        const label = this.ui[k];
+      .child(h_flex().px(10).pb(6).gap(4).children(Object.entries(this.ui.tabs).map(([k, label]) => {
         const on = k === this.filter;
-        const n = all.filter((it) => f(it, this.today)).length;
         return div().id(`f-${k}`).px(8).py(3).rounded(6).text_size(12).cursor_pointer()
           .bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
           .hover((s) => s.bg(on ? t.selected : t.hover))
           .on_click((_e, cx) => { this.filter = k; localStorage.setItem("filter", k); cx.notify(); })
-          .child(k === "all" ? label : `${label} ${n}`);
-      })).child(div().flex_1())
-        .child(div().id("group").px(8).py(3).rounded(6).text_size(12).cursor_pointer()
-          .bg(this.grouped ? t.selected : t.chrome).text_color(this.grouped ? t.foreground : t.muted)
-          .hover((s) => s.bg(this.grouped ? t.selected : t.hover)).tooltip(this.ui.groupTip)
-          .on_click((_e, cx) => { this.grouped = !this.grouped; localStorage.setItem("grouped", this.grouped ? "1" : "0"); cx.notify(); })
-          .child(this.ui.group)))
+          .child(`${label} ${counts[k]}`);
+      })))
       .child(v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(10)
-        .children(this.grouped ? this.groups(t, items, ctx) : items.map((it, i) => this.row(t, it, i, ctx)))
-        .when(items.length === 0, (el) => el.child(
+        .children(this.filter === "project" ? this.groups(t, views.project, all, ctx)
+          : views[this.filter].map(i => this.row(t, all[i], i, ctx)))
+        .when(counts[this.filter] === 0, (el) => el.child(
           div().px(8).py(12).text_color(t.dim).child(!this.files.size ? this.ui.firstTask : this.ui.empty))));
   }
 
   // 按 group（事项文件名）分组：当前 space 在最前，其余按 Spaces 列表顺序，找不到的 space 随后，未关联的最后。
-  groups(t, items, ctx) {
+  groups(t, projects, items, ctx) {
     const rankOf = new Map(ctx.spaces.map((s, i) => [slug(s.name), s.active ? -1 : i]));
     const rank = (k) => (k === null ? Infinity : rankOf.get(k) ?? 1e6);
-    const byKey = new Map();
-    items.forEach((it, i) => byKey.set(it.group, [...(byKey.get(it.group) ?? []), [it, i]]));
-    const keys = [...byKey.keys()].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
-    return keys.flatMap((k) => {
-      const rows = byKey.get(k);
-      const sp = k && ctx.spaces.find((sp) => slug(sp.name) === k);
-      const open = rows.filter(([it]) => !it.done).length;
+    const group = project => items[(project.open[0] ?? project.done[0])].group;
+    const ordered = projects.sort((a, b) => rank(group(a)) - rank(group(b)) || a.file.localeCompare(b.file));
+    return ordered.flatMap(project => {
+      const { file, open, done } = project;
+      const k = group(project);
+      const sp = k && ctx.spaces.find(sp => slug(sp.name) === k);
       const header = h_flex().id(`g-${k ?? "-"}`).mx(2).mt(8).px(6).py(3).gap(6).items_center().rounded(4).text_size(11.5)
         .child(div().font_semibold().text_color(sp?.active ? t.accent : sp ? t.muted : t.dim).child(k ?? this.ui.noSpace))
         .when(Boolean(sp?.active), (el) => el.child(div().text_color(t.dim).child(this.ui.current)))
         .when(Boolean(k) && !sp, (el) => el.child(div().text_color(t.dim).child(this.ui.missing)))
         .child(div().flex_1())
-        .child(div().text_color(t.dim).child(open ? this.ui.groupOpen(open) : this.ui.allDone))
+        .child(div().text_color(t.dim).child(open.length ? this.ui.groupOpen(open.length) : this.ui.allDone))
         .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(this.ui.switchSpace)
           .on_click(() => run("space.select", { id: sp.id })));
-      return [header, ...rows.map(([it, i]) => this.row(t, it, i, ctx))];
+      const rows = [header, ...open.map(i => this.row(t, items[i], i, ctx))];
+      if (done.length) {
+        const expanded = this.expandedProjects.has(file);
+        rows.push(div().id(`done-${file}`).mx(2).px(6).py(3).text_size(12).text_color(t.muted).cursor_pointer()
+          .hover(s => s.bg(t.hover)).on_click((_e, cx) => {
+            if (expanded) this.expandedProjects.delete(file);
+            else this.expandedProjects.add(file);
+            localStorage.setItem("expandedProjects", JSON.stringify([...this.expandedProjects]));
+            cx.notify();
+          }).child(`${expanded ? "▾" : "▸"} ${this.ui.doneCount(done.length)}`));
+        if (expanded) rows.push(...done.map(i => this.row(t, items[i], i, ctx)));
+      }
+      return rows;
     });
   }
 
@@ -655,7 +654,7 @@ export default class Todo extends View {
   row(t, it, i, ctx) {
     const f = this.info(t, it, ctx);
     // 分组时，和组同一个 space 的标签不重复显示。
-    const chips = this.chips(t, it, i, ctx, f, Boolean(it.group) && !this.grouped);
+    const chips = this.chips(t, it, i, ctx, f, Boolean(it.group) && this.filter !== "project");
     return h_flex().id(`item-${i}`).gap(8).pl(8 + it.indent * 7).pr(8).py(6).rounded(6).items_start()
       .hover((s) => s.bg(t.hover))
       .child(this.checkbox(t, it, i, f))

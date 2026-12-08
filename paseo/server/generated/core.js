@@ -139,8 +139,7 @@ var ui = {
     progress: "进展",
     today: "今天",
     tomorrow: "明天",
-    open: "未完成",
-    all: "全部",
+    tabs: { pending: "待处理", recent: "最近", project: "项目" },
     done: "已完成",
     working: "工作中",
     blocked: "等你处理",
@@ -170,8 +169,6 @@ var ui = {
     setupPrompt: (dir) => `请按 ${dir}/SETUP.zh-CN.md 帮我配置 docket。`,
     renderNeeded: "skill 需要重新渲染",
     clickToCopy: "点击复制",
-    groupTip: "按 space 分组",
-    group: "分组",
     firstTask: "还没有事项文件，新增一条就会创建",
     empty: "没有事项",
     noSpace: "未关联 space",
@@ -294,8 +291,7 @@ var ui = {
     progress: "Progress",
     today: "Today",
     tomorrow: "Tomorrow",
-    open: "Open",
-    all: "All",
+    tabs: { pending: "Pending", recent: "Recent", project: "Projects" },
     done: "Done",
     working: "Working",
     blocked: "Needs attention",
@@ -325,8 +321,6 @@ var ui = {
     setupPrompt: (dir) => `Please configure docket using ${dir}/SETUP.md.`,
     renderNeeded: "Render the skill again",
     clickToCopy: "Click to copy",
-    groupTip: "Group by space",
-    group: "Group",
     firstTask: "Add the first task to create a task file",
     empty: "No tasks",
     noSpace: "No linked space",
@@ -631,6 +625,65 @@ function resolveComments(text, line, nth, date, reply, lang = "zh") {
 }
 var ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 var isDue = (it, today) => !it.done && it.due !== null && it.due <= today;
+var entryDate = /^(?:[^()（）:：\n]+?\s*[（(:：]\s*)?((?:\d{4}-)?\d{2}-\d{2})(?=$|[\s,，)）：:])/;
+function lastActivity(item, today, statusMs = 0) {
+  let latest = item.doneAt ?? "";
+  for (const line of (item.detail + `
+` + item.prompt).split(`
+`)) {
+    let date = entryDate.exec(line)?.[1];
+    if (!date)
+      continue;
+    if (date.length === 5) {
+      const year = Number(today.slice(0, 4)) - Number(date > today.slice(5));
+      date = year + "-" + date;
+    }
+    if (date > latest)
+      latest = date;
+  }
+  for (const image of item.attachments)
+    if (image.date > latest)
+      latest = image.date;
+  return Math.max(latest ? Date.parse(latest + "T00:00:00") : 0, statusMs);
+}
+function pendingPriority(item, today) {
+  if (item.done)
+    return null;
+  if (item.due && item.due < today)
+    return 0;
+  if (item.flags.includes(tags.intervention))
+    return 1;
+  if (item.flags.includes(tags.approval))
+    return 2;
+  if (item.flags.includes(tags.acceptance))
+    return 3;
+  if (item.comments.some((c) => !c.done))
+    return 4;
+  return item.due === today ? 5 : null;
+}
+function itemViews(items, today, sessionTime = () => 0) {
+  const start = new Date(today + "T00:00:00");
+  const end = new Date(start);
+  start.setDate(start.getDate() - 2);
+  end.setDate(end.getDate() + 1);
+  const pending = [], recent = [], projects = new Map;
+  items.forEach((it, index) => {
+    const priority = pendingPriority(it, today);
+    if (priority !== null)
+      pending.push({ index, priority });
+    const time = lastActivity(it, today, sessionTime(it.agent));
+    if (time >= start.getTime() && time < end.getTime())
+      recent.push({ index, time });
+    if (!projects.has(it.file))
+      projects.set(it.file, { file: it.file, open: [], done: [] });
+    projects.get(it.file)[it.done ? "done" : "open"].push(index);
+  });
+  return {
+    pending: pending.sort((a, b) => a.priority - b.priority).map((row) => row.index),
+    recent: recent.sort((a, b) => b.time - a.time).map((row) => row.index),
+    project: [...projects.values()]
+  };
+}
 function dueLabel(due, today, lang = "zh") {
   const days = Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
   if (days < 0)
@@ -1097,6 +1150,7 @@ export {
   promptLine,
   projectFile,
   progressState,
+  pendingPriority,
   parseFile,
   parse,
   neededIds,
@@ -1106,9 +1160,11 @@ export {
   listFiles,
   leader_default as leaderZh,
   leader_default2 as leaderEn,
+  lastActivity,
   language,
   kinds,
   keyOf,
+  itemViews,
   isDue,
   findItem,
   expandHome,

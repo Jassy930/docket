@@ -181,6 +181,57 @@ export const ymd = (d) =>
 // 今天到期或已过期、且未完成。
 export const isDue = (it, today) => !it.done && it.due !== null && it.due <= today;
 
+// 引用正文可能提到计划日期。只取记录开头或标题后的日期，附图日期由解析器单独保存。
+const entryDate = /^(?:[^()（）:：\n]+?\s*[（(:：]\s*)?((?:\d{4}-)?\d{2}-\d{2})(?=$|[\s,，)）：:])/;
+
+export function lastActivity(item, today, statusMs = 0) {
+  let latest = item.doneAt ?? "";
+  for (const line of (item.detail + "\n" + item.prompt).split("\n")) {
+    let date = entryDate.exec(line)?.[1];
+    if (!date) continue;
+    if (date.length === 5) {
+      // 旧记录只有月日；跨年时，十二月的记录属于上一年。
+      const year = Number(today.slice(0, 4)) - Number(date > today.slice(5));
+      date = year + "-" + date;
+    }
+    if (date > latest) latest = date;
+  }
+  for (const image of item.attachments) if (image.date > latest) latest = image.date;
+  return Math.max(latest ? Date.parse(latest + "T00:00:00") : 0, statusMs);
+}
+
+export function pendingPriority(item, today) {
+  if (item.done) return null;
+  if (item.due && item.due < today) return 0;
+  if (item.flags.includes(tags.intervention)) return 1;
+  if (item.flags.includes(tags.approval)) return 2;
+  if (item.flags.includes(tags.acceptance)) return 3;
+  if (item.comments.some(c => !c.done)) return 4;
+  return item.due === today ? 5 : null;
+}
+
+// 下标指向同一份事项快照，Paseo 可在一次读取中切换视图，无需重复传输正文和附图。
+export function itemViews(items, today, sessionTime = () => 0) {
+  const start = new Date(today + "T00:00:00");
+  const end = new Date(start);
+  start.setDate(start.getDate() - 2);
+  end.setDate(end.getDate() + 1);
+  const pending = [], recent = [], projects = new Map();
+  items.forEach((it, index) => {
+    const priority = pendingPriority(it, today);
+    if (priority !== null) pending.push({ index, priority });
+    const time = lastActivity(it, today, sessionTime(it.agent));
+    if (time >= start.getTime() && time < end.getTime()) recent.push({ index, time });
+    if (!projects.has(it.file)) projects.set(it.file, { file: it.file, open: [], done: [] });
+    projects.get(it.file)[it.done ? "done" : "open"].push(index);
+  });
+  return {
+    pending: pending.sort((a, b) => a.priority - b.priority).map(row => row.index),
+    recent: recent.sort((a, b) => b.time - a.time).map(row => row.index),
+    project: [...projects.values()],
+  };
+}
+
 // level: "overdue" | "today" | null。两个日期都按 UTC 解析，相减正好是整天数。
 export function dueLabel(due, today, lang = "zh") {
   const days = Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
