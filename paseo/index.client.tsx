@@ -35,8 +35,9 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({ id: "appoint-leader", title: "设为 Docket 项目 leader", Component: AppointLeader });
   client.addSettingsScreen({ id: "data", title: "数据目录", icon: "Folder", Component: DataSettings });
-  client.addScreen({ id: "items", title: "Docket", Component: ItemsScreen });
-  client.addWorkspacePanel({ id: "items", title: "Docket", icon: "ListChecks", locations: ["explorer"], Component: ItemsPanel });
+  const openProjectItem = (key: string) => client.openScreen({ screenId: "projects", params: { item: key } });
+  client.addScreen({ id: "items", title: "Docket", Component: props => <ItemsScreen {...props} openProjectItem={openProjectItem} /> });
+  client.addWorkspacePanel({ id: "items", title: "Docket", icon: "ListChecks", locations: ["explorer"], Component: props => <ItemsPanel {...props} openProjectItem={openProjectItem} /> });
   client.addSidebarHeaderItem({ id: "items", title: "Docket", Component: ItemsLink });
   client.addScreen({ id: "projects", title: "项目进展", Component: ProjectsScreen });
   client.addSidebarHeaderItem({ id: "projects", title: "项目进展", Component: ProjectsLink });

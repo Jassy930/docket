@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { selectItem, checkAction } from "../bin/item.js";
-import { lastActivity, itemViews, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent } from "../todo.js";
+import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent } from "../todo.js";
 
 const doc = "# 待办\n- [ ] 甲 @2030-11-26\n\n  - [x] 乙\n备注\n";
 
@@ -297,4 +297,13 @@ test("项目保留各文件和缩进，将已完成行放入本组的折叠区",
     { file: "A.md", open: [1, 2], done: [0, 3] }, { file: "_inbox.md", open: [], done: [4] },
   ]);
   expect(items[2].indent).toBe(2);
+});
+
+test("从清单定位进展事项，保留全部项目、切换冲突筛选，忽略已移走的 key", () => {
+  const items = [...parseFile("A.md", "- [ ] 样张\n- [ ] 样张"), ...parseFile("_inbox.md", "- [x] 校样")];
+  const key = keyOf(items[1]);
+  expect(projectJump(items, key, undefined)).toEqual({ index: 1, selected: key, projectPick: undefined });
+  expect(projectJump(items, key, "B").projectPick).toBe("A");
+  expect(projectJump(items, keyOf(items[2]), "A").projectPick).toBeNull();
+  expect(projectJump(items, "已移走", "B")).toBeNull();
 });

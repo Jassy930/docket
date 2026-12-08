@@ -123,6 +123,12 @@ export function reach(edges, i) {
 // 稳定 key：选中、悬停、打回都用它，不用整行原文（agent 加了 agent:/done:/标签，行就变了）。
 export const keyOf = (it) => it.id ? `id:${it.id}` : `${it.group ?? ""}|${it.parent ?? ""}|${it.title}${it.occurrence ? `|${it.occurrence}` : ""}`;
 
+export function projectJump(items, key, projectPick) {
+  const index = items.findIndex(item => keyOf(item) === key);
+  if (index < 0) return null;
+  return { index, selected: key, projectPick: projectPick === undefined ? undefined : items[index].group };
+}
+
 // 状态优先级：父事项显示自己和未完成子事项里最高的那个（只用于显示，派发、确认仍看事项自己）。
 const RANK = { done: 0, todo: 1, paused: 2, waiting: 3, active: 4, review: 5, blocked: 6 };
 export function effectiveStates(items, own) {

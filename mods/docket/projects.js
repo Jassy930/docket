@@ -3,9 +3,9 @@
 import { tags, kinds, roles, localTag, promptLine, threadEntry, threadHeading } from "./i18n.js";
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, spaces, agents, appHome, exec, notify, window as hostWindow } from "herdr";
+import { run, spaces, agents, focused, shared, setShared, props, appHome, exec, notify, window as hostWindow } from "herdr";
 import {
-  slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, attachmentDir,
+  slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, projectJump, attachmentDir,
 } from "./todo.js";
 
 // Segment colors follow the same order as the state icons.
@@ -64,11 +64,15 @@ export function renderProjects(v, t) {
   m.all.forEach((it, i) => groups.set(it.group, [...(groups.get(it.group) ?? []), i]));
   const rankOf = new Map(m.spaces.map((sp, i) => [slug(sp.name), sp.active ? -1 : i]));
   const rank = (k) => (k === null ? Infinity : rankOf.get(k) ?? 1e6);
-  // 只列有未完成事项的项目。
-  const keys = [...groups.keys()].filter((k) => groups.get(k).some((i) => !m.all[i].done))
-    .sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
-  const pick = keys.includes(v.projectPick) ? v.projectPick : undefined;
-
+  // 新 tab 的 props 会保存在布局里；只在本次点击的共享请求仍在时消费它。
+  const request = v.board && shared("docket.projectJump");
+  let jump;
+  if (request && (request.tab ? focused()?.tab === request.tab :
+    props()?.jump === request.key && (!request.space || focused()?.space === request.space))) {
+    jump = projectJump(m.all, request.key, v.projectPick);
+    setShared("docket.projectJump", null);
+    if (jump) { v.selected = jump.selected; v.projectPick = jump.projectPick; }
+  }
   // 默认选中只做一次：第一条需要你处理的，没有就第一条推进中的。之后选中的事项不见了也不自动换，免得误操作。
   // 新开 tab 的第一次渲染往往在 事项读完之前，那时不做，等有数据了再做。
   if (v.selected === undefined && m.all.length) {
@@ -77,22 +81,40 @@ export function renderProjects(v, t) {
     v.selected = j >= 0 ? keyOf(m.all[j]) : null;
   }
   const sel = v.selected ? m.all.findIndex((it) => keyOf(it) === v.selected) : -1;
+  const keys = [...groups.keys()].filter(k => groups.get(k).some(i => !m.all[i].done || i === sel))
+    .sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
+  const pick = keys.includes(v.projectPick) ? v.projectPick : undefined;
   // 悬停：那一行的全部上游和下游，其余的淡化。
   const hov = v.hovered ? m.all.findIndex((it) => keyOf(it) === v.hovered) : -1;
   // 只有存在上下游时才高亮和淡化；没有依赖的事项悬停时什么都不变。
   const linked = hov < 0 ? [] : [...reach(m.graph.up, hov), ...reach(m.graph.down, hov)];
   const related = linked.length ? new Set([hov, ...linked]) : null;
 
+  // ScrollHandle 按直接子元素定位，组标题、事项行和完成计数共用一个滚动容器。
+  const list = [];
+  for (const k of keys) {
+    if (pick !== undefined && k !== pick) continue;
+    const { header, rows, footer } = projectList(v, t, k, groups.get(k), m, sel);
+    list.push(header);
+    for (const i of rows) {
+      if (jump?.index === i) {
+        v.projectScroll.scroll_to_item(list.length);
+        v.detailScroll.scroll_to_item(0);
+      }
+      list.push(row(v, t, i, m, sel, related));
+    }
+    if (footer) list.push(footer);
+  }
   return v_flex().id("projects").size_full().bg(t.background).text_color(t.foreground).text_size(13)
     .child(h_flex().px(16).pt(14).pb(12).gap(10).items_start().flex_wrap()
       .child(div().pt(6).mr(6).text_size(15).font_semibold().child(v.ui.projects))
       .children(keys.map((k) => card(v, t, k, groups.get(k), m, k === pick))))
     .child(h_flex().flex_1().min_h(0).border_t(1).border_color(t.border)
-      .child(v_flex().id("pp-left").flex_1().min_w(0).h_full().overflow_y_scrollbar().px(10).py(10).gap(14)
+      .child(v_flex().id("pp-left").flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.projectScroll).px(10).pb(10).gap(1)
         // 鼠标离开整个左表就清掉悬停高亮（单行的“离开”事件在切 tab 时可能收不到，高亮会卡住）。
         .on_hover((hovered, cx) => { if (!hovered && v.hovered) { v.hovered = null; cx.notify(); } })
-        .children(keys.filter((k) => pick === undefined || k === pick).map((k) => projectList(v, t, k, groups.get(k), m, sel, related))))
-      .child(v_flex().id("pp-right").w(560).flex_shrink_0().h_full().overflow_y_scrollbar()
+        .children(list))
+      .child(v_flex().id("pp-right").track_scroll(v.detailScroll).w(560).flex_shrink_0().h_full().overflow_y_scrollbar()
         .border_l(1).border_color(t.border).bg(t.surface).p(16).gap(14)
         .children(inspector(v, t, sel, m))));
 }
@@ -120,7 +142,7 @@ function card(v, t, k, idx, m, on) {
 }
 
 // 左表里一个项目：项目名，顶层事项按“需要你 → 推进中 → 停着 → 等待 → 未开始”排，未完成的子事项跟在父事项下面。
-function projectList(v, t, k, idx, m, sel, related) {
+function projectList(v, t, k, idx, m, sel) {
   const sp = k && m.spaces.find((sp) => slug(sp.name) === k);
   const tops = idx.filter((i) => m.all[i].indent === 0 && !m.all[i].done)
     .sort((a, b) => sortRank(m.all[a], m.shown[a]) - sortRank(m.all[b], m.shown[b]) || a - b);
@@ -130,15 +152,15 @@ function projectList(v, t, k, idx, m, sel, related) {
     for (let c = i + 1; c < m.all.length && m.all[c].indent > m.all[i].indent; c++) if (!m.all[c].done) kids.push(c);
     return [i, ...kids];
   });
-  return v_flex().gap(1)
-    .child(h_flex().px(8).pb(4).gap(8).items_center()
+  if (idx.includes(sel) && !rows.includes(sel)) rows.push(sel);
+  const header = h_flex().mt(12).px(8).pb(4).gap(8).items_center()
       .child(div().id(`pl-${k ?? "-"}`).font_semibold().text_color(sp?.active ? t.accent : t.foreground)
         .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.text_color(t.accent)).tooltip(v.ui.switchSpace)
           .on_click(() => run("space.select", { id: sp.id })))
         .child(k ?? v.ui.noSpace))
-      .child(div().text_size(11.5).text_color(t.dim).child(legendOf(v, counted(idx, m)))))
-    .children(rows.map((i) => row(v, t, i, m, sel, related)))
-    .when(doneTops > 0, (el) => el.child(div().px(8).pt(2).text_size(11.5).text_color(t.dim).child(v.ui.doneCount(doneTops))));
+      .child(div().text_size(11.5).text_color(t.dim).child(legendOf(v, counted(idx, m))));
+  const footer = doneTops && div().px(8).pt(2).text_size(11.5).text_color(t.dim).child(v.ui.doneCount(doneTops));
+  return { header, rows, footer };
 }
 
 // 紧凑行：状态、标题、状态标签、子事项色块、上游满足度 ⬅、下游被卡数 ➡、agent。点击选中，悬停高亮上下游。

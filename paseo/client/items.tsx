@@ -21,12 +21,14 @@ export function useItemGroups(hostId: string, project?: string) {
   return { query, subscription, revision };
 }
 
-export function ItemsPanel(props: PluginWorkspacePanelProps) {
+type ItemNavigation = { openProjectItem: (key: string) => void };
+
+export function ItemsPanel(props: PluginWorkspacePanelProps & ItemNavigation) {
   const project = useWorkspace(props.workspaceId, workspace => workspace.projectDisplayName);
   return <ItemsScreen {...props} project={project ?? undefined} />;
 }
 
-export function ItemsScreen({ theme: { colors }, layout, host, project }: PluginHostProps & { project?: string }) {
+export function ItemsScreen({ theme: { colors }, layout, host, project, openProjectItem }: PluginHostProps & ItemNavigation & { project?: string }) {
   const [filter, setFilter] = useState<Filter>("pending");
   const preferences = useSettings(listPreferences);
   const { query, subscription, revision } = useItemGroups(host.id, project);
@@ -53,7 +55,7 @@ export function ItemsScreen({ theme: { colors }, layout, host, project }: Plugin
     if (!data) return null;
     const item = data.items[index];
     return <ItemRow key={item.key} scope={[host.id, revision]} item={item} colors={colors} file={item.file} dir={data.dir}
-      grouped={filter === "project"} compact={layout.compact} busy={mutation.isPending} submit={(input, onWritten) =>
+      openProject={() => openProjectItem(item.key)} grouped={filter === "project"} compact={layout.compact} busy={mutation.isPending} submit={(input, onWritten) =>
         mutation.mutate({ title: item.title, input }, { onSuccess: onWritten })} />;
   }
 
