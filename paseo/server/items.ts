@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
 import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { Item, itemsChanged, listItems, readImage } from "../shared/items";
-import { loadConfig, listFiles, parseFile, projectFile, keyOf, dueLabel, isDue,
+import { loadConfig, listFiles, parseFile, projectFile, keyOf, dueLabel, isDue, itemViews, ui,
   attachmentFields, findItem, resolveAttachmentDir, threadEntry, threadHeading, ymd } from "./generated/core.js";
 
 type ParsedItem = ReturnType<typeof parseFile>[number];
@@ -61,7 +61,10 @@ export async function readItemFiles(config: ReturnType<typeof loadConfig>, proje
 
 export async function readGroups(config: ReturnType<typeof loadConfig>, { project }: RpcInput<typeof listItems>) {
   const { groups, today, lang } = await readItemFiles(config, project);
-  return groups.map(({ file, items }) => ({ file, dir: config.todoDir, items: items.map(item => displayItem(item, today, lang)) }));
+  const items = groups.flatMap(group => group.items);
+  const words = lang === "zh" ? ui.zh : ui.en;
+  return { dir: config.todoDir, fileCount: groups.length, tabs: words.tabs, doneLabel: words.done,
+    views: itemViews(items, today), items: items.map(item => displayItem(item, today, lang)) };
 }
 
 export async function watchItems(dir: string, { push, signal }: PluginSubscriptionContext<SubscriptionEvent<typeof itemsChanged>>) {

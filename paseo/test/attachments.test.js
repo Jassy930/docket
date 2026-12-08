@@ -34,7 +34,7 @@ test("仅展示并读取所选事项登记的单个图片文件名", async () =>
   const dir = resolveAttachmentDir(config.dataHome);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "正面.svg"), svg);
-  const [{ items: [item] }] = await readGroups(config, {});
+  const { items: [item] } = await readGroups(config, {});
   expect(item.attachments.map(a => a.path)).toEqual(["正面.svg"]);
   expect(item.prompt).toBe("保留的指令");
   const read = name => readItemImage(config, { file, line, nth: 0, name });

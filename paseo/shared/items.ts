@@ -36,7 +36,15 @@ export const readImage = defineRpc({
 export const listItems = defineRpc({
   name: "list-items",
   input: z.object({ project: z.string().optional() }),
-  output: z.array(z.object({ file: z.string(), dir: z.string(), items: z.array(item) })),
+  output: z.object({
+    dir: z.string(), fileCount: z.number(), items: z.array(item),
+    tabs: z.object({ pending: z.string(), recent: z.string(), project: z.string() }),
+    doneLabel: z.string(),
+    views: z.object({
+      pending: z.array(z.number()), recent: z.array(z.number()),
+      project: z.array(z.object({ file: z.string(), open: z.array(z.number()), done: z.array(z.number()) })),
+    }),
+  }),
 });
 
 export const itemsChanged = defineSubscription({

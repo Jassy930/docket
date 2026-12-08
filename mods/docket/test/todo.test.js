@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { selectItem, checkAction } from "../bin/item.js";
-import { parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent } from "../todo.js";
+import { lastActivity, itemViews, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent } from "../todo.js";
 
 const doc = "# 待办\n- [ ] 甲 @2030-11-26\n\n  - [x] 乙\n备注\n";
 
@@ -249,4 +249,52 @@ test("评论：记成待处理，leader 处理后改成已处理并回复；只�
   expect(c.comments[0].done).toBe(false); // 子事项的评论不动
   expect(resolveComments(a, "- [ ] 父", 0, "11-26", "")).toBe(a.replace("，待处理）：范围缩小", "，已处理）：范围缩小"));
   expect(parse("- [ ] x\n  > 决定（11-26，用户）：选 1\n")[0].thread[0].kind).toBe("决定");
+});
+
+test("活动日期取本事项的最新记录和会话时间，兼容双语和跨年月日", () => {
+  const today = "2030-01-02";
+  const ms = date => Date.parse(date + "T00:00:00");
+  const [item, child] = parse([
+    "- [x] 初稿 @2030-02-04 done:2029-12-28",
+    "  结论（12-30）：已交付",
+    "  > 进展（12-31）：预计在 2030-02-01 收稿",
+    "  > Review feedback (2030-01-01): Revise page one",
+    "  > 附图（2030-01-02，校对）：样张 · demo.png",
+    "  - [ ] 复核 @2030-01-02",
+    "    > 在 2030-01-02 开始前确认范围",
+  ].join("\n"));
+  expect(lastActivity(item, today)).toBe(ms(today));
+  expect(lastActivity({ ...item, attachments: [] }, today)).toBe(ms("2030-01-01"));
+  expect(lastActivity({ ...item, prompt: "", attachments: [] }, today)).toBe(ms("2029-12-30"));
+  expect(lastActivity(child, today)).toBe(0);
+  expect(lastActivity(child, today, ms(today) + 1030)).toBe(ms(today) + 1030);
+});
+
+test("待处理跨项目按六种紧急程度排序，排除已完成、已回复和普通事项", () => {
+  const items = [...parseFile("A.md", [
+    "- [ ] 到期 @2030-01-02", "- [ ] 评论", "  > User comment (2030-01-01, pending): Check",
+    "- [ ] 验收 #待验收", "- [ ] 其他 #文档", "- [x] 完成 #介入 @2029-12-01",
+  ].join("\n")), ...parseFile("B.md", [
+    "- [ ] 逾期 #待确认 @2030-01-01", "- [ ] 拍板 #介入 #待验收",
+    "  - [ ] 确认 #to-confirm", "- [ ] 已回复", "  > 用户评论（2030-01-02，已处理）：检查过了",
+  ].join("\n"))];
+  expect(itemViews(items, "2030-01-02").pending.map(i => items[i].title))
+    .toEqual(["逾期", "拍板", "确认", "验收", "评论", "到期"]);
+});
+
+test("最近包含今天和前两日，跨文件排序，Herdr 可补入会话活动", () => {
+  const items = [...parseFile("A.md", "- [ ] 边界\n  > 进展（12-31）：已收到\n- [ ] 旧\n  > 决定（12-30，用户）：同意"),
+    ...parseFile("B.md", "- [x] 今日 done:2030-01-02\n- [ ] 昨天\n  > Reply (2030-01-01, leader): Ready\n- [ ] 会话 agent:demo")];
+  expect(itemViews(items, "2030-01-02").recent).toEqual([2, 3, 0]);
+  const statusMs = Date.parse("2030-01-02T10:30:00");
+  expect(itemViews(items, "2030-01-02", addr => addr === "demo" ? statusMs : 0).recent).toEqual([4, 2, 3, 0]);
+});
+
+test("项目保留各文件和缩进，将已完成行放入本组的折叠区", () => {
+  const items = [...parseFile("A.md", "- [x] 旧\n- [ ] 父\n  - [ ] 子\n  - [x] 已完成子项"),
+    ...parseFile("_inbox.md", "- [x] 归档前")];
+  expect(itemViews(items, "2030-01-02").project).toEqual([
+    { file: "A.md", open: [1, 2], done: [0, 3] }, { file: "_inbox.md", open: [], done: [4] },
+  ]);
+  expect(items[2].indent).toBe(2);
 });

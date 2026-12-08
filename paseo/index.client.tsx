@@ -8,8 +8,7 @@ import { ProjectsScreen } from "./client/projects";
 
 function ItemsLink({ currentScreen, openScreen, host, theme }: PluginSidebarItemProps) {
   const { query } = useItemGroups(host.id);
-  const count = query.data?.reduce((sum, group) =>
-    sum + group.items.filter(item => !item.done && (item.isDue || item.flags.length > 0)).length, 0) ?? 0;
+  const count = query.data?.views.pending.length ?? 0;
   return (
     <SidebarRow
       icon="ListChecks"
@@ -23,8 +22,7 @@ function ItemsLink({ currentScreen, openScreen, host, theme }: PluginSidebarItem
 
 function ProjectsLink({ currentScreen, openScreen, host, theme }: PluginSidebarItemProps) {
   const { query } = useItemGroups(host.id);
-  const count = query.data?.reduce((sum, group) =>
-    group.items.reduce((n, item) => n + item.attachments.length, sum), 0) ?? 0;
+  const count = query.data?.items.reduce((sum, item) => sum + item.attachments.length, 0) ?? 0;
   return <SidebarRow icon="LayoutDashboard"
     trailing={count > 0 && <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>附图 {count}</Text>}
     active={currentScreen?.screenId === "projects"}
