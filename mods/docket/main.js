@@ -2,10 +2,10 @@
 // 同一个 mod 两种身份：停靠在布局里是面板；以浮层打开（mod.open / 命令面板）是“快速新增”弹窗。
 // 弹窗副本只负责新增，不碰角标、提醒和监听，避免两个副本互相干扰。
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
-  props, closeOverlay, focused, spaces, agents, run, exec, hc,
+  props, setShared, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
 import { parseFile, projectFile, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
@@ -27,6 +27,10 @@ export default class Todo extends View {
     this.overlay = props()?.overlay ?? null; // 有值 = 快速新增弹窗
     const view = props()?.view ?? null;
     this.board = view === "projects"; // 项目进展 tab：只显示和操作
+    if (this.board || checking()) {
+      this.projectScroll = ScrollHandle.new();
+      this.detailScroll = ScrollHandle.new();
+    }
     this.isPanel = !this.overlay && !view; // 只有侧栏负责角标、提醒、归档；带任何 view 的副本都不算
     this.ages = new Map(); // agent 地址 → { status, ms }：hc 记录的最近一次状态变化时间
     this.agePending = new Set();
@@ -432,6 +436,15 @@ export default class Todo extends View {
         .child(this.ui.quickHint(sp?.name)));
   }
 
+  openProjects(key) {
+    const names = [ui.zh.projects, ui.en.projects, `${ui.zh.projects} / ${ui.en.projects}`];
+    const space = currentSpace();
+    const tab = space?.tabs.find(t => names.includes(t.name));
+    if (key) setShared("docket.projectJump", { key, tab: tab?.id ?? null, space: space?.id ?? null });
+    if (tab) run("tab.select", { id: tab.id });
+    else run("tab.new", { mod: MOD_NAME, props: { view: "projects", ...(key && { jump: key }) }, name: this.ui.projects });
+  }
+
   renderPanel(t) {
     const all = this.items();
     const open = all.filter((it) => !it.done).length;
@@ -452,12 +465,7 @@ export default class Todo extends View {
         .child(div().text_size(11.5).text_color(t.dim).child(this.ui.openCount(open)))
         .child(div().id("open-board").ml(8).px(6).rounded(4).text_size(11.5).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.ui.openBoard)
-          .on_click(() => {
-            // 当前 space 里已经有项目进展 tab 就切过去，不再每点一次新开一个。
-            const names = [ui.zh.projects, ui.en.projects, `${ui.zh.projects} / ${ui.en.projects}`];
-            const tab = currentSpace()?.tabs.find((x) => names.includes(x.name));
-            run(tab ? "tab.select" : "tab.new", tab ? { id: tab.id } : { mod: MOD_NAME, props: { view: "projects" }, name: this.ui.projects });
-          }).child(this.ui.progress)))
+          .on_click(() => this.openProjects()).child(this.ui.progress)))
       .when(!configured || !this.skillMatches, (el) => el.child(
         v_flex().px(10).pb(6).gap(2)
           .child(div().text_color(t.muted).child(configured ? this.ui.renderNeeded : this.ui.unconfigured))
@@ -659,7 +667,9 @@ export default class Todo extends View {
       .hover((s) => s.bg(t.hover))
       .child(this.checkbox(t, it, i, f))
       .child(v_flex().flex_1().min_w(0).gap(3)
-        .child(div().text_color(it.done ? t.dim : t.foreground).when(it.done, (el) => el.line_through()).child(it.title))
+        .child(div().id(`title-${i}`).cursor_pointer().text_color(it.done ? t.dim : t.foreground)
+          .hover(s => s.text_color(t.accent)).tooltip(this.ui.openBoard)
+          .on_click(() => this.openProjects(keyOf(it))).when(it.done, el => el.line_through()).child(it.title))
         .children(this.body(t, it, i, f))
         .when(f.picking, (el) => el.child(this.picker(t, it, i, ctx)))
         .when(Boolean(chips), (el) => el.child(chips))

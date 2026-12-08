@@ -23,9 +23,9 @@ function AgentBadge({ id, colors }: { id: string; colors: Colors }) {
   return <Badge label={`agent:${id}${state ? ` · ${state}` : ""}`} color={state === "工作中" ? colors.accent : colors.foregroundMuted} colors={colors} />;
 }
 
-export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submit, scope }: {
+export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submit, scope, openProject }: {
   item: Item; colors: Colors; file: string; dir: string; grouped: boolean; compact: boolean; busy: boolean;
-  submit: SubmitAction; scope: AttachmentScope;
+  openProject: () => void; submit: SubmitAction; scope: AttachmentScope;
 }) {
   const target = { file, dir, line: item.line, nth: item.nth };
   const [details, setDetails] = useState<"open" | "closed" | null>(null);
@@ -49,7 +49,7 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
       }} />
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
-          <Text selectable style={{ flex: 1, color: item.done ? muted : colors.foreground,
+          <Text accessibilityRole="link" onPress={openProject} style={{ flex: 1, color: item.done ? muted : colors.foreground,
             textDecorationLine: item.done ? "line-through" : "none" }}>{item.title}</Text>
           {item.dueText && <Text accessibilityLabel={item.due ?? undefined}
             style={{ color: overdue ? colors.statusDanger : today ? colors.statusWarning : muted, fontSize: 12 }}>{item.dueText}</Text>}

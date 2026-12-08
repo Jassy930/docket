@@ -570,6 +570,12 @@ function reach(edges, i) {
   return seen;
 }
 var keyOf = (it) => it.id ? `id:${it.id}` : `${it.group ?? ""}|${it.parent ?? ""}|${it.title}${it.occurrence ? `|${it.occurrence}` : ""}`;
+function projectJump(items, key, projectPick) {
+  const index = items.findIndex((item) => keyOf(item) === key);
+  if (index < 0)
+    return null;
+  return { index, selected: key, projectPick: projectPick === undefined ? undefined : items[index].group };
+}
 var RANK = { done: 0, todo: 1, paused: 2, waiting: 3, active: 4, review: 5, blocked: 6 };
 function effectiveStates(items, own) {
   return items.map((it, i) => {
@@ -1148,6 +1154,7 @@ export {
   reach,
   protocol,
   promptLine,
+  projectJump,
   projectFile,
   progressState,
   pendingPriority,

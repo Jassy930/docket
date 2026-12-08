@@ -586,11 +586,11 @@ test("归档位于自定义目录的项目子目录，cleanup dry-run 从相同�
 
 async function testPanel(host = {}) {
   mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null }));
-  mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null }));
+  mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null, ScrollHandle: null }));
   mock.module("herdr", () => ({
     theme: null, appHome: null, window: null, knownAgents: null, readTextFile: null, writeTextFile: null,
     watchFolder: null, checking: () => false, notify: null, setBadge: null, props: null, closeOverlay: null,
-    focused: null, spaces: null, agents: null, run: null, hc: null,
+    shared: null, setShared: null, focused: null, spaces: null, agents: null, run: null, hc: null,
     exec: (program, args, { cwd }) => {
       const r = Bun.spawnSync([program, ...args], { cwd, env });
       return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };

@@ -1,7 +1,7 @@
 import { type PluginScreenProps, useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { dataSettings } from "../shared/settings";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { itemsChanged } from "../shared/items";
 import { type Project, type ProgressItem, projectProgress } from "../shared/projects";
@@ -47,7 +47,7 @@ function TaskRow({ item, items, selected, select, colors }: { item: ProgressItem
   </Pressable>;
 }
 
-export function ProjectsScreen({ host, layout: { compact }, theme: { colors } }: PluginScreenProps) {
+export function ProjectsScreen({ host, params, layout: { compact }, theme: { colors } }: PluginScreenProps) {
   const settings = useSettings(dataSettings);
   const revision = settings.status === "ready" ? settings.revision : undefined;
   const read = useRpc(projectProgress);
@@ -57,11 +57,25 @@ export function ProjectsScreen({ host, layout: { compact }, theme: { colors } }:
   const [selection, setSelection] = useState<ProgressItem["key"]>();
   const [detailOpen, setDetailOpen] = useState(false);
   const data = query.data;
-  const projects = data?.projects ?? [];
+  const list = useRef<ScrollView>(null);
+  const consumed = useRef<string | undefined>(undefined);
+  const [reveal, setReveal] = useState<string>();
+  useEffect(() => {
+    if (!data || consumed.current === params.item) return;
+    consumed.current = params.item;
+    const target = data.items.find(it => it.key === params.item);
+    if (!target) return;
+    setSelection(target.key);
+    setProject(current => current === null ? null : target.file);
+    setDetailOpen(true);
+    setReveal(target.key);
+  }, [data, params.item]);
+
+  const selected = data?.items.find(it => it.key === (selection ?? data.initialKey));
+  const projects = data?.projects.filter(p => p.open || p.file === selected?.file) ?? [];
   const picked = projects.find(p => p.file === projectFile);
   const visible = picked ? [picked] : projects;
-  const selected = data?.items.find(it => it.key === (selection ?? data.initialKey));
-  const select = (item: ProgressItem) => { setSelection(item.key); setDetailOpen(true); };
+  const select = (item: ProgressItem) => { setReveal(undefined); setSelection(item.key); setDetailOpen(true); };
   const muted = { color: colors.foregroundMuted };
   const cards = projects.map(project => <ProjectCard key={project.file} project={project} selected={project === picked}
     colors={colors} onPress={() => setProject(project === picked ? null : project.file)} />);
@@ -75,13 +89,27 @@ export function ProjectsScreen({ host, layout: { compact }, theme: { colors } }:
           ? <View><ScrollView horizontal contentContainerStyle={{ gap: 8, padding: 10 }}>{cards}</ScrollView></View>
           : <View style={{ flexDirection: "row", flexWrap: "wrap", padding: 12, gap: 8 }}>{cards}</View>)}
         <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderColor: colors.border }}>
-          {(!compact || !detailOpen) && <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 14, padding: 12 }}>
-            {visible.map(p => <View key={p.file}>
-              <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: "600", marginBottom: 5 }}>{p.name}</Text>
-              {p.rows.map(i => <TaskRow key={data.items[i].key} item={data.items[i]} items={data.items} selected={data.items[i] === selected}
-                select={() => select(data.items[i])} colors={colors} />)}
-              {!!p.doneRoots && <Text style={{ ...muted, fontSize: 12, marginTop: 5 }}>已完成 {p.doneRoots} 件顶层事项</Text>}
-            </View>)}
+          {(!compact || !detailOpen) && <ScrollView ref={list} style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
+            {visible.flatMap(p => {
+              const index = selected?.file === p.file ? data.items.indexOf(selected) : -1;
+              const rows = index >= 0 && !p.rows.includes(index) ? [...p.rows, index] : p.rows;
+              return [
+                <Text key={`project:${p.file}`} accessibilityRole="header" style={{ color: colors.foreground,
+                  fontWeight: "600", marginTop: p === visible[0] ? 0 : 14, marginBottom: 5 }}>{p.name}</Text>,
+                ...rows.map(i => {
+                  const item = data.items[i];
+                  const row = <TaskRow key={item.key} item={item} items={data.items} selected={item === selected}
+                    select={() => select(item)} colors={colors} />;
+                  if (item.key !== reveal) return row;
+                  // 直接子行的布局坐标与 ScrollView.scrollTo 使用同一原点。
+                  return <View key={item.key} onLayout={e => {
+                    list.current?.scrollTo({ y: e.nativeEvent.layout.y, animated: false });
+                    setReveal(undefined);
+                  }}>{row}</View>;
+                }),
+                p.doneRoots > 0 && <Text key={`done:${p.file}`} style={{ ...muted, fontSize: 12, marginTop: 5 }}>已完成 {p.doneRoots} 件顶层事项</Text>,
+              ];
+            })}
           </ScrollView>}
           {(!compact || detailOpen) && <ScrollView key={selected?.key ?? "empty"} style={{ flex: compact ? 1 : 0.85, backgroundColor: colors.surface1,
             borderLeftWidth: compact ? 0 : 1, borderColor: colors.border }} contentContainerStyle={{ padding: 16, gap: 14 }}>

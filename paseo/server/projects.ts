@@ -56,7 +56,7 @@ export function buildProjects({ groups, today, lang }: Awaited<ReturnType<typeof
       .flatMap(i => [i, ...items[i].children.filter(k => !items[k].done)]);
     return { file, name: parsed[0]?.group ?? "收件箱", total: parsed.length, done, open: parsed.length - done,
       segments, rows, doneRoots: roots.filter(i => items[i].done).length };
-  }).filter(project => project.open > 0);
+  }).filter(project => project.total > 0);
 
   const first = items.find(item => !item.done && needsAttention(item.own, item.flags))
     ?? items.find(item => item.own === "active");
