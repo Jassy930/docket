@@ -593,8 +593,25 @@ export default class Todo extends View {
     return this.chip(t, `attachments-${i}`, `📎 ${it.attachments.length}`, t.muted).tooltip(this.ui.attachments);
   }
 
-  // 标签行没有内容时返回 null。
-  chips(t, it, i, ctx, f, showSpace) {
+  // 需要用户处理的操作，按事项当前标签出现。侧栏放进标签行，项目进展页放成一排大按钮。
+  actions(t, it) {
+    if (it.done) return [];
+    const out = [];
+    if (it.flags.includes(tags.acceptance)) out.push(
+      { id: "acc", label: this.ui.accept, tip: this.ui.acceptTip, color: t.done, primary: true, run: (_e, cx) => this.accept(cx, it) },
+      { id: "rej", label: this.isRejecting(it) ? this.ui.cancelReturn : this.ui.requestChanges, tip: this.ui.rejectTip, color: t.blocked,
+        run: (_e, cx) => {
+          this.rejecting = this.isRejecting(it) ? null : keyOf(it);
+          if (this.rejecting) this.note.focus();
+          cx.notify();
+        } });
+    if (it.flags.includes(tags.approval)) out.push({ id: "ok", label: this.ui.approve, tip: this.ui.confirmTip(protocol[this.lang].tags.approval),
+      color: t.accent, primary: true, run: (_e, cx) => this.confirm(cx, it) });
+    return out;
+  }
+
+  // 标签行没有内容时返回 null。withActions 为 false 时不放操作（项目进展页把操作单独放成大按钮）。
+  chips(t, it, i, ctx, f, showSpace, withActions = true) {
     const flagColor = { [tags.approval]: t.working, [tags.intervention]: t.blocked, [tags.acceptance]: t.done };
     const showAttachments = this.isPanel && it.attachments.length > 0;
     if (!(showSpace || it.agent || it.flags.length || it.tags.length || showAttachments || it.comments.some((c) => !c.done))) return null;
@@ -604,19 +621,8 @@ export default class Todo extends View {
       .children(it.tags.map((g) => this.chip(t, `tg-${i}-${g}`, `#${localTag(g, this.lang)}`, t.dim)))
       .when(it.comments.some((c) => !c.done), (el) => el.child(
         this.chip(t, `cp-${i}`, this.ui.pendingCount(it.comments.filter((c) => !c.done).length), t.working).tooltip(this.ui.commentPendingTip)))
-      .when(it.flags.includes(tags.acceptance) && !it.done, (el) => el
-        .child(this.chip(t, `acc-${i}`, this.ui.accept, t.done).cursor_pointer().hover((s) => s.bg(t.selected))
-          .tooltip(this.ui.acceptTip).on_click((_e, cx) => this.accept(cx, it)))
-        .child(this.chip(t, `rej-${i}`, this.isRejecting(it) ? this.ui.cancelReturn : this.ui.requestChanges, t.blocked).cursor_pointer()
-          .hover((s) => s.bg(t.selected)).tooltip(this.ui.rejectTip)
-          .on_click((_e, cx) => {
-            this.rejecting = this.isRejecting(it) ? null : keyOf(it);
-            if (this.rejecting) this.note.focus();
-            cx.notify();
-          })))
-      .when(it.flags.includes(tags.approval) && !it.done, (el) => el.child(
-        this.chip(t, `ok-${i}`, this.ui.approve, t.accent).cursor_pointer().hover((s) => s.bg(t.selected))
-          .tooltip(this.ui.confirmTip(protocol[this.lang].tags.approval)).on_click((_e, cx) => this.confirm(cx, it))))
+      .when(withActions, (el) => el.children(this.actions(t, it).map((a) => this.chip(t, `${a.id}-${i}`, a.label, a.color)
+        .cursor_pointer().hover((s) => s.bg(t.selected)).tooltip(a.tip).on_click(a.run))))
       .when(Boolean(it.agent), (el) => el.child(
         // 点击跳到那个 agent；已结束的灰显。
         this.chip(t, `ag-${i}`, `● ${it.agent}${f.ag?.app ? ` ${f.ag.app}` : ""} ${f.ag ? this.ui[STATUS[f.ag.status]] ?? f.ag.status : this.ui.ended}${f.agAge.text ? ` · ${f.agAge.text}` : ""}`,

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readArgs } from "../bin/item.js";
@@ -57,6 +57,7 @@ test("writeItem status 重读后写入，重复执行仍只有一条现状", asy
   await writeItem(config, item, "status", { status: "等你验收（已提醒）" }, "2030-05-03");
   expect(readFileSync(join(dir, file), "utf8")).toBe(["- [ ] 做索引 #待验收", "  现状（2030-05-03，leader）：等你验收（已提醒）",
     "  旧详情", "  > 汇报（2030-05-02，leader）：索引做完", ""].join("\n"));
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("item status 命令：现状必填，--report 只给 status 用", () => {
