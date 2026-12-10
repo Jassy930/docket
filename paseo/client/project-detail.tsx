@@ -5,7 +5,7 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { ProgressItem, ProgressState } from "../shared/projects";
 
 import { AttachmentRow, type AttachmentScope } from "./attachments";
-import { ItemActions, type ItemTarget, type SubmitAction } from "./item-actions";
+import { type ItemTarget, type SubmitAction, useItemActions } from "./item-actions";
 
 export type Colors = PluginTheme["colors"];
 export const stateStyle = {
@@ -52,6 +52,7 @@ export function ProjectDetail({ item, items, colors, select, scope, dir, compact
   const quoted = { borderLeftWidth: 2, borderColor: colors.accent, paddingLeft: 8 };
   if (item.agent) metadata.push("agent:" + item.agent);
   if (item.pendingComments) metadata.push(`${item.pendingComments} 条待处理评论`);
+  const { actions, comment, editor } = useItemActions({ item, target, colors, compact, busy, submit, large: true });
   return <View style={{ gap: 15 }}>
     <View style={{ gap: 5 }}>
       <Text style={muted}>{[item.project, item.parent].filter(Boolean).join(" / ")}</Text>
@@ -61,20 +62,24 @@ export function ProjectDetail({ item, items, colors, select, scope, dir, compact
         <StateIcon state={item.shown} colors={colors} />
         <Text style={muted}>{stateStyle[item.shown][1]}{item.shown !== item.own ? "（按子事项）" : ""}</Text>
         {!!item.dueText && <Text style={{ ...muted, color: item.isDue ? colors.statusWarning : colors.foregroundMuted }}>{item.dueText}</Text>}
+        <View style={{ flex: 1 }} />
+        {comment}
       </View>
-      {metadata.length > 0 && <Text selectable style={muted}>{metadata.join("   ")}</Text>}
     </View>
-    {/* 现状块始终排在详情最上面，需要用户处理的标签和按钮也在这里。 */}
+    {/* 需要用户处理的操作放在状态行下面、现状块上面，做成大按钮。 */}
+    {actions.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>{actions}</View>}
+    {editor}
+    {/* 现状块只放日期、现状文字和标签。 */}
     <View style={{ gap: 6, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Text style={{ ...muted, fontWeight: "600" }}>现状</Text>
         {!!item.status.date && <Text style={muted}>{item.status.date}</Text>}
       </View>
       <Text selectable style={{ color: item.status.text ? colors.foreground : colors.foregroundMuted }}>{item.status.text || "还没有现状"}</Text>
-      {!item.done && item.flags.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {item.flags.map(flag => <Text key={flag} style={{ color: flagColors[flag], fontSize: 12 }}>#{flag}</Text>)}
+      {((!item.done && item.flags.length > 0) || metadata.length > 0) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {!item.done && item.flags.map(flag => <Text key={flag} style={{ color: flagColors[flag], fontSize: 12 }}>#{flag}</Text>)}
+        {metadata.map(m => <Text key={m} selectable style={muted}>{m}</Text>)}
       </View>}
-      <ItemActions {...{ item, target, colors, compact, busy, submit }} />
     </View>
     {(item.history.length > 0 || !!item.rest || !!item.prompt) && <Pressable accessibilityRole="button"
       accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>

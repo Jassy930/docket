@@ -247,15 +247,26 @@ function threadRow(v, t, x, id) {
     .child(div().text_color(t.foreground).child(x.text));
 }
 
-// 现状块：始终排在详情最上面，平时看它就够；需要用户处理的标签、按钮和输入框也放在这里。
-function statusBlock(v, t, it, actions) {
+// 需要用户处理的操作：状态行下面、现状块上面的一排大按钮。主操作统一填强调色，打回用警示色描边。没有操作时不显示。
+function actionBar(v, t, it, i) {
+  const acts = v.actions(t, it);
+  if (!acts.length) return null;
+  return h_flex().gap(10).flex_wrap().children(acts.map((a) => div().id(`act-${a.id}-${i}`).px(18).py(8).rounded(6)
+    .text_size(14).font_semibold().cursor_pointer()
+    .when(Boolean(a.primary), (el) => el.bg(t.accent).text_color(t.background).hover((s) => s.opacity(0.85)))
+    .when(!a.primary, (el) => el.border_1().border_color(a.color).text_color(a.color).hover((s) => s.bg(t.hover)))
+    .tooltip(a.tip).on_click(a.run).child(a.label)));
+}
+
+// 现状块：日期、现状文字和标签（#标签、agent、项目名）。
+function statusBlock(v, t, it, chips) {
   const sum = summary(it);
   return v_flex().gap(6).p(10).rounded(8).border_1().border_color(t.border).bg(t.background)
     .child(h_flex().gap(8).items_center()
       .child(div().text_size(11.5).font_semibold().text_color(t.dim).child(v.ui.status))
       .when(Boolean(sum.date), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(sum.date))))
     .child(div().text_color(sum.text ? t.foreground : t.dim).child(sum.text || v.ui.noStatus))
-    .children(actions.filter(Boolean));
+    .when(Boolean(chips), (el) => el.child(chips));
 }
 
 // 详细过程：默认折叠。展开后按时间倒序列出汇报、决定、评论、回复、验收意见和附图，再是其余详情，prompt 放最后。
@@ -287,7 +298,7 @@ function inspector(v, t, i, m) {
   const ctx = { spaces: m.spaces, agents: m.live };
   const f = v.info(t, it, ctx);
   const unmet = unmetDeps(m.all, it);
-  const chips = v.chips(t, it, i, ctx, f, Boolean(it.group));
+  const chips = v.chips(t, it, i, ctx, f, Boolean(it.group), false);
   const kids = [];
   for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
   const down = m.graph.down[i];
@@ -306,7 +317,11 @@ function inspector(v, t, i, m) {
       .child(stateIcon(t, s))
       .child(div().text_color(t.muted).child(`${v.ui.states[s]}${s !== m.own[i] ? v.ui.childState : ""}`))
       .when(Boolean(f.due), (el) => el.child(div().text_size(12).text_color(f.dueColor).child(f.due.text))),
-    statusBlock(v, t, it, [chips, f.picking && v.picker(t, it, i, ctx), v.isRejecting(it) && v.noteField(t), v.isCommenting(it) && v.commentField(t)]),
+    actionBar(v, t, it, i),
+    f.picking && v.picker(t, it, i, ctx),
+    v.isRejecting(it) && v.noteField(t),
+    v.isCommenting(it) && v.commentField(t),
+    statusBlock(v, t, it, chips),
     ...processBlock(v, t, it, i),
     it.deps.length > 0 && section(t, v.ui.prerequisites(it.deps.length - unmet.length, it.deps.length), it.deps.map((id) => {
       const k = m.all.findIndex((x) => x.id === id);

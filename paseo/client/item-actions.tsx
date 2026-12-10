@@ -8,21 +8,27 @@ export type ItemTarget = Pick<ActionInput, "dir" | "file" | "line" | "nth">;
 type WithNote = "reject" | "comment" | "decide";
 type Props = {
   item: Item; target: ItemTarget; colors: PluginTheme["colors"]; compact: boolean; busy: boolean;
-  submit: SubmitAction;
+  submit: SubmitAction; large?: boolean;
 };
 
 const fieldLabel = { reject: "打回意见", comment: "评论内容", decide: "决定内容" };
 
-export function ItemActions({ item, target, colors, compact, busy, submit }: Props) {
+// 返回按事项标签出现的操作按钮、评论按钮和输入框，由调用方决定摆放。
+// large：项目进展页用的大按钮，主操作填强调色，打回用警示色描边；侧栏不传，保持小按钮。
+export function useItemActions({ item, target, colors, compact, busy, submit, large = false }: Props) {
   const [draft, setDraft] = useState<{ action: WithNote; target: ItemTarget; text: string } | null>(null);
-  function button(label: string, press: () => void, disabled = busy) {
-    return <Pressable accessibilityRole="button" disabled={disabled} onPress={press}
-      style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: colors.surface2 }}>
-      <Text style={{ color: disabled ? colors.foregroundMuted : colors.accent }}>{label}</Text>
+  function button(label: string, press: () => void, disabled = busy, kind: "plain" | "primary" | "danger" = "plain") {
+    const big = large && kind !== "plain";
+    const fill = big && kind === "primary" ? colors.accent : big ? "transparent" : colors.surface2;
+    const fg = disabled ? colors.foregroundMuted : !big ? colors.accent : kind === "primary" ? colors.accentForeground : colors.statusDanger;
+    return <Pressable key={label} accessibilityRole="button" disabled={disabled} onPress={press}
+      style={big ? { paddingHorizontal: 18, paddingVertical: 9, minHeight: 40, justifyContent: "center", borderRadius: 6,
+        backgroundColor: fill, borderWidth: kind === "danger" ? 1 : 0, borderColor: colors.statusDanger, opacity: disabled ? 0.6 : 1 }
+        : { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: fill }}>
+      <Text style={{ color: fg, fontSize: big ? 15 : undefined, fontWeight: big ? "600" : undefined }}>{label}</Text>
     </Pressable>;
   }
   const open = (action: WithNote) => setDraft({ action, target, text: "" });
-  const row = { flexDirection: "row", flexWrap: "wrap", gap: 5 } as const;
   const editor = draft && <View style={{ gap: 8, padding: 10, backgroundColor: colors.surface1 }}>
     <Text style={{ color: colors.foreground }}>{fieldLabel[draft.action]} · {item.title}</Text>
     <TextInput autoFocus multiline accessibilityLabel={fieldLabel[draft.action]} value={draft.text}
@@ -34,19 +40,26 @@ export function ItemActions({ item, target, colors, compact, busy, submit }: Pro
       {button("取消", () => setDraft(null))}
     </View>
   </View>;
-
-  return <View style={{ gap: 4 }}>
-    <View style={row}>
-      {!item.done && item.flags.includes("待确认") && button("确认", () => void submit({ ...target, action: "confirm" }))}
-      {!item.done && item.flags.includes("待验收") && <>
-        {button("验收", () => void submit({ ...target, action: "accept" }))}
-        {button("打回", () => open("reject"))}
-      </>}
-      {!item.done && item.flags.includes("介入") && button("拍板", () => open("decide"))}
-      {button("评论", () => open("comment"))}
-    </View>
-    {compact && draft ? <Modal transparent visible animationType="slide" onRequestClose={() => setDraft(null)}>
+  const actions = item.done ? [] : [
+    item.flags.includes("待确认") && button("确认", () => void submit({ ...target, action: "confirm" }), busy, "primary"),
+    item.flags.includes("待验收") && button("验收", () => void submit({ ...target, action: "accept" }), busy, "primary"),
+    item.flags.includes("待验收") && button("打回", () => open("reject"), busy, "danger"),
+    item.flags.includes("介入") && button("拍板", () => open("decide"), busy, "primary"),
+  ].filter(Boolean);
+  return {
+    actions, comment: button("评论", () => open("comment")),
+    editor: compact && draft ? <Modal transparent visible animationType="slide" onRequestClose={() => setDraft(null)}>
       <View style={{ flex: 1, justifyContent: "flex-end", paddingBottom: 12 }}>{editor}</View>
-    </Modal> : editor}
+    </Modal> : editor,
+  };
+}
+
+const row = { flexDirection: "row", flexWrap: "wrap", gap: 5 } as const;
+
+export function ItemActions(props: Props) {
+  const { actions, comment, editor } = useItemActions(props);
+  return <View style={{ gap: 4 }}>
+    <View style={row}>{actions}{comment}</View>
+    {editor}
   </View>;
 }
