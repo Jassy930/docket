@@ -40,7 +40,6 @@ export default class Todo extends View {
     this.today = ymd(new Date());
     this.badge = undefined; // 上次设的角标，变了才再调 setBadge
     this.busy = new Set(); // 正在派发的事项，防连点
-    this.open = new Set(); // 展开了详情的事项
     this.processOpen = new Set(); // 项目进展里展开了详细过程的事项（keyOf）
     this.picking = null; // 正在选 agent 的事项
     const savedFilter = localStorage.getItem("filter");
@@ -567,8 +566,6 @@ export default class Todo extends View {
       agAge: it.agent ? this.age(it.agent) : { text: "", min: 0 },
       busy: this.busy.has(key),
       picking: this.picking === key,
-      // Show the conclusion and report path when the user is asked to accept a task.
-      expanded: this.open.has(key) || (it.flags.includes(tags.acceptance) && !it.done),
       // 能派发：未完成、没在确认中。已经有 agent 时也能点，用来在原会话里继续推进或换人。
       canDispatch: !it.done && !it.flags.includes(tags.approval),
     };
@@ -583,21 +580,13 @@ export default class Todo extends View {
       .on_click((_e, cx) => this.edit(cx, it.file, (s) => toggle(s, it.line, it.nth, ymd(new Date()))));
   }
 
-  toggleOpen(cx, key) { this.open.has(key) ? this.open.delete(key) : this.open.add(key); cx.notify(); }
-
-  // 现状折叠成一行（旧事项用详情第一行），点击展开现状和全部详情；展开后还有 prompt。
-  body(t, it, i, f) {
+  // 侧栏太窄，只放一行现状摘要（旧事项用详情第一行）。悬停看完整现状，点击和标题一样跳到项目进展看全部。
+  summaryLine(t, it, i) {
     const sum = summary(it);
-    const full = [it.status && `${this.ui.status} · ${it.status.date} · ${it.status.text}`, it.detail].filter(Boolean).join("\n");
-    return [
-      sum.text && div().id(`dt-${i}`).text_size(12).text_color(t.muted).cursor_pointer()
-        .when(!f.expanded, (el) => el.truncate()).tooltip(f.expanded ? this.ui.collapse : this.ui.expand)
-        .on_click((_e, cx) => this.toggleOpen(cx, f.key))
-        .child(f.expanded ? full : sum.text),
-      // 给 agent 的 prompt：左边一条竖线和详情区分开。派发时发的就是它。
-      f.expanded && it.prompt && div().id(`pr-${i}`).ml(2).pl(8).border_l_2().border_color(t.border)
-        .text_size(12).text_color(t.muted).child(it.prompt),
-    ].filter(Boolean);
+    if (!sum.text) return null;
+    return div().id(`dt-${i}`).text_size(12).text_color(t.muted).truncate().cursor_pointer()
+      .hover((s) => s.text_color(t.accent)).tooltip(sum.date ? `${this.ui.status} · ${sum.date} · ${sum.text}` : sum.text)
+      .on_click(() => this.openProjects(keyOf(it))).child(sum.text);
   }
 
   attachmentBadge(t, it, i) {
@@ -608,17 +597,13 @@ export default class Todo extends View {
   chips(t, it, i, ctx, f, showSpace) {
     const flagColor = { [tags.approval]: t.working, [tags.intervention]: t.blocked, [tags.acceptance]: t.done };
     const showAttachments = this.isPanel && it.attachments.length > 0;
-    if (!(showSpace || it.agent || it.flags.length || it.tags.length || it.prompt || showAttachments || it.comments.some((c) => !c.done))) return null;
+    if (!(showSpace || it.agent || it.flags.length || it.tags.length || showAttachments || it.comments.some((c) => !c.done))) return null;
     return h_flex().gap(4).flex_wrap()
       .when(showAttachments, el => el.child(this.attachmentBadge(t, it, i)))
       .children(it.flags.map((g) => this.chip(t, `fl-${i}-${g}`, `#${localTag(g, this.lang)}`, flagColor[g])))
       .children(it.tags.map((g) => this.chip(t, `tg-${i}-${g}`, `#${localTag(g, this.lang)}`, t.dim)))
       .when(it.comments.some((c) => !c.done), (el) => el.child(
         this.chip(t, `cp-${i}`, this.ui.pendingCount(it.comments.filter((c) => !c.done).length), t.working).tooltip(this.ui.commentPendingTip)))
-      .when(Boolean(it.prompt), (el) => el.child(
-        this.chip(t, `pc-${i}`, f.expanded ? this.ui.promptOpen : this.ui.promptClosed, t.muted).cursor_pointer()
-          .hover((s) => s.bg(t.selected)).tooltip(f.expanded ? this.ui.collapse : this.ui.promptTip)
-          .on_click((_e, cx) => this.toggleOpen(cx, f.key))))
       .when(it.flags.includes(tags.acceptance) && !it.done, (el) => el
         .child(this.chip(t, `acc-${i}`, this.ui.accept, t.done).cursor_pointer().hover((s) => s.bg(t.selected))
           .tooltip(this.ui.acceptTip).on_click((_e, cx) => this.accept(cx, it)))
@@ -673,7 +658,7 @@ export default class Todo extends View {
         .child(div().id(`title-${i}`).cursor_pointer().text_color(it.done ? t.dim : t.foreground)
           .hover(s => s.text_color(t.accent)).tooltip(this.ui.openBoard)
           .on_click(() => this.openProjects(keyOf(it))).when(it.done, el => el.line_through()).child(it.title))
-        .children(this.body(t, it, i, f))
+        .children([this.summaryLine(t, it, i)].filter(Boolean))
         .when(f.picking, (el) => el.child(this.picker(t, it, i, ctx)))
         .when(Boolean(chips), (el) => el.child(chips))
         .when(this.isRejecting(it), (el) => el.child(this.noteField(t)))
