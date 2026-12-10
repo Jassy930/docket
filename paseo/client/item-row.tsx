@@ -36,7 +36,7 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
   };
   const overdue = !item.done && item.dueLevel === "overdue";
   const today = !item.done && item.dueLevel === "today";
-  const preview = item.detail || item.prompt || item.thread[0]?.heading || (item.attachments.length ? "查看附图" : "");
+  const preview = item.status.text || item.prompt || item.thread[0]?.heading || (item.attachments.length ? "查看附图" : "");
   const quoted = { borderLeftWidth: 2, borderColor: colors.border, paddingLeft: 8, gap: 2 };
   return (
     <View style={{ marginLeft: item.indent * 7, flexDirection: "row", gap: 8, paddingVertical: 5 }}>
@@ -72,6 +72,7 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
           </Text>
         </Pressable>}
         {expanded && <>
+          {!!item.status.date && <Text selectable style={{ color: colors.foreground }}>现状 · {item.status.date} · {item.status.text}</Text>}
           {!!item.detail && <Markdown>{item.detail}</Markdown>}
           {!!item.prompt && <View style={quoted}><Markdown>{item.prompt}</Markdown></View>}
           <Attachments {...{ item, colors, scope }} />

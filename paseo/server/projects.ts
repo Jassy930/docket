@@ -18,7 +18,7 @@ export async function readProjects(config: Parameters<typeof readItemFiles>[0], 
     const state = await host.state(id);
     if (state) live.set(id, state);
   }));
-  return buildProjects(files, live);
+  return { dir: config.todoDir, ...buildProjects(files, live) };
 }
 
 export function buildProjects({ groups, today, lang }: Awaited<ReturnType<typeof readItemFiles>>, live: ReadonlyMap<string, string>) {

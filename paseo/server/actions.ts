@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { actOnItem } from "../shared/items";
 import { reportTool, type createHost } from "./host";
-import { answerDecision, dispatchTask, findItem, loadConfig, parseFile, threadEntry, ui, wakeMessages, writeItem, ymd } from "./generated/core.js";
+import { answerDecision, dispatchTask, findItem, loadConfig, parseFile, ui, wakeMessages, writeItem, ymd } from "./generated/core.js";
 
 export async function runAction(config: ReturnType<typeof loadConfig>, host: ReturnType<typeof createHost>,
   input: RpcInput<typeof actOnItem>, date = ymd(new Date())): Promise<RpcOutput<typeof actOnItem>> {
@@ -33,12 +33,9 @@ export async function runAction(config: ReturnType<typeof loadConfig>, host: Ret
       case "reject": {
         const worker = it.agent ? await host.session(it.agent) : null;
         if (worker && !worker.pendingPermissions.length) {
-          // 打回会新增一行意见。原来只有详情的事项仍要把任务正文发回去。
-          const hasInstruction = it.prompt.split("\n").some((line: string) => !threadEntry(line));
-          const prompt = hasInstruction ? it.prompt : [it.detail, it.prompt].filter(Boolean).join("\n");
           const managed = worker.labels?.["todo.managed"] === "1" && worker.labels["todo.project"] === project;
           const tool = await reportTool(worker.provider, managed, () => host.owner(project));
-          await host.send(it.agent, dispatchTask(config.lang, { ...it, prompt }, it.agent, null, null, tool));
+          await host.send(it.agent, dispatchTask(config.lang, it, it.agent, null, null, tool));
           return { written: true, notification: { to: it.agent, role: "original" } };
         }
         const words = config.lang === "zh" ? ui.zh : ui.en;

@@ -15,6 +15,11 @@ export const item = z.object({
   detail: z.string(),
   prompt: z.string(),
   thread: z.array(z.object({ heading: z.string(), text: z.string() })),
+  // 现状；旧事项没有现状时 date 为 null，text 是详情第一行，rest 是其余详情。
+  status: z.object({ date: z.string().nullable(), text: z.string() }),
+  rest: z.string(),
+  // 详细过程：对话和附图（attachments 的下标）按时间倒序。
+  history: z.array(z.union([z.object({ heading: z.string(), text: z.string() }), z.object({ image: z.number() })])),
   pendingComments: z.number(),
   flags: z.array(z.string()),
   tags: z.array(z.string()),

@@ -9,11 +9,24 @@
 3. 用 `herdr-app ls` 核对 space 登记的目录与实际项目目录。两者有差异，就在自己的终端上用 `todo.folder` 声明实际绝对路径。用 `bun '{{BIN}}/lead.js' "<space>" --folder` 核对派发将使用的目录。
 4. 从自己终端的 `herdr.tab` 标签取 tab ID，在 `herdr-app ls` 查该 tab 的名字。名字已含 `leader` 就保留，否则用 `herdr-app do tab.rename --id "$TAB_ID" --name "$SPACE leader"` 改名，其中 `SPACE` 是实际 space 名。
 5. 配置了 `policy.liaisonAgent` 时，先用 `bun '{{BIN}}/lead.js' "<space>" --role liaison` 查询。已有联络员就与其协作，缺少时用 `bun '{{BIN}}/decide.js' start-liaison "<space>"` 启动。
-6. 把项目现状、在办工作和下一步记到本 space 的事项中，已有事项就更新详情，向用户报告就位。
+6. 把项目现状、在办工作和下一步记到本 space 的事项中，已有事项就按“现状与汇报”更新现状，向用户报告就位。
 
 **每次被唤醒**都重读本项目文件 `{{TODO_DIR}}/<项目>.md`，用 `hc ls` 查会话现状。本项目的事项都在本文件中。找到事项后，核对 `agent:`、勾选状态、标签和最新引用行。面板消息只负责唤醒，以文件里的当前记录决定下一步。收到执行会话汇报时核实结果，再更新事项。
 
 汇报时如需附图，在 Herdr 主机上运行 `bun '{{BIN}}/attach.js' "<事项当前整行>" --space "<项目>" [--nth N] "<图片路径>" ["说明"]`。
+
+## 现状与汇报
+
+每条事项详情的第一行是现状：`{{STATUS_LINE}}`。用一到三句写清做到哪一步、等用户做什么（没有就不写）、下一步。用户平时只看这一行，它要能脱离对话看懂。派发、核实执行结果、加或去 `{{TAG_approval}}`、`{{TAG_intervention}}`、`{{TAG_acceptance}}`、验收收尾之后，都要改写现状。每条事项只有一条现状，原地改写，不追加。
+
+每次向用户汇报时，同时追加一条 `> {{REPORT_LINE}}` 作为过程记录。面板把汇报、决定、评论、回复、验收意见和附图按时间倒序放在“详细过程”里。不要手改现状行。
+
+```sh
+bun '{{BIN}}/item.js' status "<事项当前整行>" --space "<项目>" [--nth N] "<现状>"
+bun '{{BIN}}/item.js' status "<事项当前整行>" --space "<项目>" "<现状>" --report "<向用户汇报的内容>"
+```
+
+也可以用 `--title "<标题关键字>"` 代替整行。命令先重读文件再写，只写文件，不通知任何会话。
 
 ## 确认与派发
 

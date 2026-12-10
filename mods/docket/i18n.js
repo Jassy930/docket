@@ -2,7 +2,7 @@ export const protocol = {
   zh: {
     attachment: "附图",
     tags: { approval: "待确认", intervention: "介入", acceptance: "待验收", research: "调研", hub: "hub" },
-    kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", reply: "回复" },
+    kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", reply: "回复", report: "汇报", status: "现状" },
     roles: { pending: "待处理", resolved: "已处理", user: "用户", leader: "leader" },
     events: {
       confirm: "用户在面板确认了",
@@ -16,7 +16,7 @@ export const protocol = {
   en: {
     attachment: "Attachment",
     tags: { approval: "to-confirm", intervention: "needs-you", acceptance: "to-accept", research: "survey", hub: "hub" },
-    kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", reply: "Reply" },
+    kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", reply: "Reply", report: "Report", status: "Status" },
     roles: { pending: "pending", resolved: "resolved", user: "user", leader: "leader" },
     events: {
       confirm: "The user confirmed",
@@ -93,6 +93,8 @@ export function threadEntry(line) {
     const end = line.indexOf(p.close, start + p.open.length);
     if (!kind || end < 0 || !line.startsWith(p.colon.trimEnd(), end + p.close.length)) continue;
     const separator = line.startsWith(p.colon, end + p.close.length) ? p.colon : p.colon.trimEnd();
+    // 现状和汇报是新格式，必须带完整日期，免得把 "Status (blocked): …" 这类旧正文当成记录。
+    if ((kind === "status" || kind === "report") && !/^\d{4}-\d{2}-\d{2}/.test(line.slice(start + p.open.length))) continue;
     return {
       kind: kinds[kind],
       meta: translateMeta(line.slice(start + p.open.length, end), p, protocol.zh),
@@ -202,11 +204,13 @@ export const ui = {
     chooseTask: "在左边点一条事项，这里显示它的详情、依赖和操作。",
     commentButton: "💬 评论",
     childState: "（按子事项）",
-    details: "现状",
+    details: "详情",
+    status: "现状",
+    noStatus: "还没有现状",
+    process: "详细过程",
     attachments: "附图",
     openImage: "打开原图",
     attachCommand: (script, space) => `bun ${script} "<事项当前整行>" --space ${space} [--nth N] "<图片路径>" ["说明"]`,
-    conversation: "对话",
     instructions: "给 agent 的 prompt",
     escape: "Esc",
     promptOpen: "prompt ▾",
@@ -355,10 +359,12 @@ export const ui = {
     commentButton: "💬 Comment",
     childState: " (from subtasks)",
     details: "Details",
+    status: "Status",
+    noStatus: "No status yet",
+    process: "History",
     attachments: "Attachments",
     openImage: "Open original image",
     attachCommand: (script, space) => `bun ${script} "<current full item line>" --space ${space} [--nth N] "<image path>" ["caption"]`,
-    conversation: "Conversation",
     instructions: "Agent prompt",
     escape: "Esc",
     promptOpen: "Prompt ▾",
@@ -439,7 +445,9 @@ export const ui = {
 
 export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
-  const body = [item.title, item.prompt || item.detail].filter(Boolean)
+  // 引用行里只有对话（汇报、决定等）没有指令时，详情仍是任务正文。
+  const instructed = item.prompt.split("\n").some((line) => line && !threadEntry(line));
+  const body = [item.title, instructed ? item.prompt : [item.detail, item.prompt].filter(Boolean).join("\n")].filter(Boolean)
     .join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
   if (lang === "zh") return [
     to ? "接下来请推进这条 todo 事项：" : "", body, `（这是 todo 事项「${item.title}」。`,

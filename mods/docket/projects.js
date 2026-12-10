@@ -5,7 +5,7 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, spaces, agents, focused, shared, setShared, props, appHome, exec, notify, window as hostWindow } from "herdr";
 import {
-  slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, projectJump, attachmentDir,
+  slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, projectJump, attachmentDir, summary, timeline,
 } from "./todo.js";
 
 // Segment colors follow the same order as the state icons.
@@ -236,6 +236,48 @@ function attachmentRow(v, t, a, id) {
       .child(div().text_size(11.5).text_color(t.dim).child(a.date + " · " + a.source)));
 }
 
+function threadRow(v, t, x, id) {
+  const heading = threadHeading(x, v.lang);
+  const user = x.kind === kinds.comment;
+  const pending = user && x.meta.includes(roles.pending);
+  return v_flex().id(id).gap(2).pl(8).border_l_2().border_color(user ? t.accent : t.border)
+    .child(h_flex().gap(6).items_center()
+      .child(div().text_size(11.5).font_semibold().text_color(user ? t.accent : t.muted).child(heading.kind))
+      .child(div().text_size(11.5).text_color(pending ? t.working : t.dim).child(heading.meta)))
+    .child(div().text_color(t.foreground).child(x.text));
+}
+
+// 现状块：始终排在详情最上面，平时看它就够；需要用户处理的标签、按钮和输入框也放在这里。
+function statusBlock(v, t, it, actions) {
+  const sum = summary(it);
+  return v_flex().gap(6).p(10).rounded(8).border_1().border_color(t.border).bg(t.background)
+    .child(h_flex().gap(8).items_center()
+      .child(div().text_size(11.5).font_semibold().text_color(t.dim).child(v.ui.status))
+      .when(Boolean(sum.date), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(sum.date))))
+    .child(div().text_color(sum.text ? t.foreground : t.dim).child(sum.text || v.ui.noStatus))
+    .children(actions.filter(Boolean));
+}
+
+// 详细过程：默认折叠。展开后按时间倒序列出汇报、决定、评论、回复、验收意见和附图，再是其余详情，prompt 放最后。
+function processBlock(v, t, it, i) {
+  const key = keyOf(it);
+  const rows = timeline(it, v.today);
+  const rest = summary(it).rest;
+  const prompt = instructions(it);
+  if (!rows.length && !rest && !prompt) return [];
+  const open = v.processOpen.has(key);
+  const toggle = div().id(`proc-${i}`).cursor_pointer().text_size(11.5).font_semibold().text_color(t.dim)
+    .hover((s) => s.text_color(t.accent)).tooltip(open ? v.ui.collapse : v.ui.expand)
+    .on_click((_e, cx) => { if (!v.processOpen.delete(key)) v.processOpen.add(key); cx.notify(); })
+    .child(`${open ? "▾" : "▸"} ${v.ui.process}`);
+  if (!open) return [toggle];
+  return [toggle, v_flex().gap(10).children([
+    ...rows.map((r, k) => r.attachment ? attachmentRow(v, t, r.attachment, `attachment-${i}-${k}`) : threadRow(v, t, r.entry, `th-${i}-${k}`)),
+    rest && section(t, v.ui.details, [div().text_color(t.foreground).child(rest)]),
+    prompt && section(t, v.ui.instructions, [div().pl(8).border_l_2().border_color(t.border).text_color(t.muted).child(prompt)]),
+  ].filter(Boolean))];
+}
+
 // 右边检视台：选中事项的全部信息和操作。
 function inspector(v, t, i, m) {
   if (i < 0) return [div().text_color(t.dim).child(v.selected
@@ -264,24 +306,8 @@ function inspector(v, t, i, m) {
       .child(stateIcon(t, s))
       .child(div().text_color(t.muted).child(`${v.ui.states[s]}${s !== m.own[i] ? v.ui.childState : ""}`))
       .when(Boolean(f.due), (el) => el.child(div().text_size(12).text_color(f.dueColor).child(f.due.text))),
-    chips,
-    f.picking && v.picker(t, it, i, ctx),
-    v.isRejecting(it) && v.noteField(t),
-    v.isCommenting(it) && v.commentField(t),
-    it.detail && section(t, v.ui.details, [div().text_color(t.foreground).child(it.detail)]),
-    it.attachments.length > 0 && section(t, v.ui.attachments,
-      it.attachments.map((a, k) => attachmentRow(v, t, a, `attachment-${i}-${k}`))),
-    it.thread.length > 0 && section(t, v.ui.conversation, it.thread.map((x, k) => {
-      const heading = threadHeading(x, v.lang);
-      const user = x.kind === kinds.comment;
-      const pending = user && x.meta.includes(roles.pending);
-      return v_flex().id(`th-${i}-${k}`).gap(2).pl(8).border_l_2().border_color(user ? t.accent : t.border)
-        .child(h_flex().gap(6).items_center()
-          .child(div().text_size(11.5).font_semibold().text_color(user ? t.accent : t.muted).child(heading.kind))
-          .child(div().text_size(11.5).text_color(pending ? t.working : t.dim).child(heading.meta)))
-        .child(div().text_color(t.foreground).child(x.text));
-    })),
-    instructions(it) && section(t, v.ui.instructions, [div().pl(8).border_l_2().border_color(t.border).text_color(t.muted).child(instructions(it))]),
+    statusBlock(v, t, it, [chips, f.picking && v.picker(t, it, i, ctx), v.isRejecting(it) && v.noteField(t), v.isCommenting(it) && v.commentField(t)]),
+    ...processBlock(v, t, it, i),
     it.deps.length > 0 && section(t, v.ui.prerequisites(it.deps.length - unmet.length, it.deps.length), it.deps.map((id) => {
       const k = m.all.findIndex((x) => x.id === id);
       return k >= 0 ? link(v, t, k, m, "up") : div().text_color(t.blocked).child(v.ui.missingId(id));
@@ -300,8 +326,10 @@ function inspector(v, t, i, m) {
 export const SAMPLE = (lang) => ({
   "demo-library.md": [
     "- [ ] Prepare sample album #album",
+    "  " + promptLine(lang, "status", "2030-04-04", "Index is in review; proofreading waits for your confirmation.", "leader"),
     "  First edition.",
     "  > Sort the images by chapter.",
+    "  > " + promptLine(lang, "report", "2030-04-04", "Images collected, index sent for review.", "leader"),
     "  - [x] Collect images id:library-collect done:2030-04-02 agent:demo-a",
     `  - [ ] Build index id:library-index agent:demo-b #${localTag(tags.acceptance, lang)}`,
     "    > " + promptLine(lang, "comment", "2030-04-03", "Order by chapter", "resolved"),
