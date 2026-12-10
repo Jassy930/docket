@@ -285,9 +285,9 @@ function inspector(v, t, i, m) {
     : v.ui.chooseTask)];
   const it = m.all[i];
   const ctx = { spaces: m.spaces, agents: m.live };
-  const f = { ...v.info(t, it, ctx), expanded: false }; // 详情和 prompt 下面单独整段显示，标签行里的 prompt 开关不用
+  const f = v.info(t, it, ctx);
   const unmet = unmetDeps(m.all, it);
-  const chips = v.chips(t, { ...it, prompt: "" }, i, ctx, f, Boolean(it.group));
+  const chips = v.chips(t, it, i, ctx, f, Boolean(it.group));
   const kids = [];
   for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
   const down = m.graph.down[i];
