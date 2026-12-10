@@ -247,15 +247,25 @@ function threadRow(v, t, x, id) {
     .child(div().text_color(t.foreground).child(x.text));
 }
 
-// 需要用户处理的操作：状态行下面、现状块上面的一排大按钮。主操作统一填强调色，打回用警示色描边。没有操作时不显示。
-function actionBar(v, t, it, i) {
-  const acts = v.actions(t, it);
-  if (!acts.length) return null;
-  return h_flex().gap(10).flex_wrap().children(acts.map((a) => div().id(`act-${a.id}-${i}`).px(18).py(8).rounded(6)
-    .text_size(14).font_semibold().cursor_pointer()
-    .when(Boolean(a.primary), (el) => el.bg(t.accent).text_color(t.background).hover((s) => s.opacity(0.85)))
-    .when(!a.primary, (el) => el.border_1().border_color(a.color).text_color(a.color).hover((s) => s.bg(t.hover)))
-    .tooltip(a.tip).on_click(a.run).child(a.label)));
+// 操作排：状态行下面、现状块上面。需要用户处理的主操作在前（强调色填充，打回用警示色描边），
+// 派发、评论、待处理评论、附图等次操作用普通样式在后。待处理评论和附图点开详细过程。
+function actionBar(v, t, it, i, f, unmet) {
+  const pending = it.comments.filter((c) => !c.done).length;
+  const process = (_e, cx) => { if (!v.processOpen.delete(keyOf(it))) v.processOpen.add(keyOf(it)); cx.notify(); };
+  const acts = [
+    ...v.actions(t, it),
+    f.canDispatch && unmet.length === 0 && { id: "go", label: f.busy ? "…" : `▶ ${v.ui.dispatch}`, tip: f.picking ? v.ui.collapse : v.ui.dispatch,
+      active: f.picking, run: f.busy ? null : (_e, cx) => v.togglePicker(cx, f) },
+    { id: "cm", label: v.ui.commentButton, tip: v.ui.commentTip, active: v.isCommenting(it), run: (_e, cx) => v.toggleComment(cx, it) },
+    pending > 0 && { id: "cp", label: v.ui.pendingCount(pending), tip: v.ui.commentPendingTip, color: t.working, run: process },
+    it.attachments.length > 0 && { id: "att", label: `📎 ${it.attachments.length}`, tip: v.ui.attachments, run: process },
+  ].filter(Boolean);
+  return h_flex().gap(8).flex_wrap().children(acts.map((a) => div().id(`act-${a.id}-${i}`).px(12).py(4).rounded(6).text_size(13)
+    .when(Boolean(a.run), (el) => el.cursor_pointer().on_click(a.run))
+    .when(Boolean(a.primary), (el) => el.font_semibold().bg(t.accent).text_color(t.background).hover((s) => s.opacity(0.85)))
+    .when(!a.primary && a.id === "rej", (el) => el.font_semibold().border_1().border_color(a.color).text_color(a.color).hover((s) => s.bg(t.hover)))
+    .when(!a.primary && a.id !== "rej", (el) => el.border_1().border_color(t.border).text_color(a.active ? t.accent : a.color ?? t.foreground).hover((s) => s.bg(t.hover)))
+    .tooltip(a.tip).child(a.label)));
 }
 
 // 现状块：日期、现状文字和标签（#标签、agent、项目名）。
@@ -308,16 +318,12 @@ function inspector(v, t, i, m) {
       .child(v.checkbox(t, it, i, f))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().text_size(11.5).text_color(t.dim).child([it.group ?? v.ui.noSpace, it.parent].filter(Boolean).join(" / ")))
-        .child(div().text_size(15).font_semibold().when(it.done, (el) => el.line_through()).child(it.title)))
-      .child(div().id(`in-cm-${i}`).flex_shrink_0().px(2).cursor_pointer()
-        .text_color(v.isCommenting(it) ? t.accent : t.muted).hover((s) => s.text_color(t.accent))
-        .tooltip(v.ui.commentTip).on_click((_e, cx) => v.toggleComment(cx, it)).child(v.ui.commentButton))
-      .when(f.canDispatch && unmet.length === 0, (el) => el.child(v.goButton(t, i, f))),
+        .child(div().text_size(15).font_semibold().when(it.done, (el) => el.line_through()).child(it.title))),
     h_flex().gap(6).items_center()
       .child(stateIcon(t, s))
       .child(div().text_color(t.muted).child(`${v.ui.states[s]}${s !== m.own[i] ? v.ui.childState : ""}`))
       .when(Boolean(f.due), (el) => el.child(div().text_size(12).text_color(f.dueColor).child(f.due.text))),
-    actionBar(v, t, it, i),
+    actionBar(v, t, it, i, f, unmet),
     f.picking && v.picker(t, it, i, ctx),
     v.isRejecting(it) && v.noteField(t),
     v.isCommenting(it) && v.commentField(t),

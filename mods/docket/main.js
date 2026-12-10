@@ -610,16 +610,17 @@ export default class Todo extends View {
     return out;
   }
 
-  // 标签行没有内容时返回 null。withActions 为 false 时不放操作（项目进展页把操作单独放成大按钮）。
+  // 标签行没有内容时返回 null。withActions 为 false 时不放操作、附图和待处理评论（项目进展页把它们放进操作排）。
   chips(t, it, i, ctx, f, showSpace, withActions = true) {
     const flagColor = { [tags.approval]: t.working, [tags.intervention]: t.blocked, [tags.acceptance]: t.done };
-    const showAttachments = this.isPanel && it.attachments.length > 0;
-    if (!(showSpace || it.agent || it.flags.length || it.tags.length || showAttachments || it.comments.some((c) => !c.done))) return null;
+    const showAttachments = withActions && this.isPanel && it.attachments.length > 0;
+    const showPending = withActions && it.comments.some((c) => !c.done);
+    if (!(showSpace || it.agent || it.flags.length || it.tags.length || showAttachments || showPending)) return null;
     return h_flex().gap(4).flex_wrap()
       .when(showAttachments, el => el.child(this.attachmentBadge(t, it, i)))
       .children(it.flags.map((g) => this.chip(t, `fl-${i}-${g}`, `#${localTag(g, this.lang)}`, flagColor[g])))
       .children(it.tags.map((g) => this.chip(t, `tg-${i}-${g}`, `#${localTag(g, this.lang)}`, t.dim)))
-      .when(it.comments.some((c) => !c.done), (el) => el.child(
+      .when(showPending, (el) => el.child(
         this.chip(t, `cp-${i}`, this.ui.pendingCount(it.comments.filter((c) => !c.done).length), t.working).tooltip(this.ui.commentPendingTip)))
       .when(withActions, (el) => el.children(this.actions(t, it).map((a) => this.chip(t, `${a.id}-${i}`, a.label, a.color)
         .cursor_pointer().hover((s) => s.bg(t.selected)).tooltip(a.tip).on_click(a.run))))
@@ -642,15 +643,17 @@ export default class Todo extends View {
     return div().id(`go-${i}`).flex_shrink_0().px(2).text_size(11.5).text_color(f.busy ? t.dim : f.picking ? t.accent : t.muted)
       .when(!f.busy, (el) => el.cursor_pointer().hover((s) => s.text_color(t.accent))
         .tooltip(f.picking ? this.ui.collapse : this.ui.dispatch)
-        .on_click((_e, cx) => {
-          this.picking = f.picking ? null : f.key;
-          if (this.picking) {
-            const space = f.group ? spaces().find((sp) => slug(sp.name) === f.group) : currentSpace();
-            cx.spawn(async (cx) => this.refreshAgents(cx, space?.machine ?? null));
-          }
-          cx.notify();
-        }))
+        .on_click((_e, cx) => this.togglePicker(cx, f)))
       .child(f.busy ? "…" : "▶");
+  }
+
+  togglePicker(cx, f) {
+    this.picking = f.picking ? null : f.key;
+    if (this.picking) {
+      const space = f.group ? spaces().find((sp) => slug(sp.name) === f.group) : currentSpace();
+      cx.spawn(async (cx) => this.refreshAgents(cx, space?.machine ?? null));
+    }
+    cx.notify();
   }
 
   row(t, it, i, ctx) {

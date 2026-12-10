@@ -51,8 +51,7 @@ export function ProjectDetail({ item, items, colors, select, scope, dir, compact
   const target: ItemTarget = { dir, file: item.file, line: item.line, nth: item.nth };
   const quoted = { borderLeftWidth: 2, borderColor: colors.accent, paddingLeft: 8 };
   if (item.agent) metadata.push("agent:" + item.agent);
-  if (item.pendingComments) metadata.push(`${item.pendingComments} 条待处理评论`);
-  const { actions, comment, editor } = useItemActions({ item, target, colors, compact, busy, submit, large: true });
+  const { actions, button, comment, editor } = useItemActions({ item, target, colors, compact, busy, submit, large: true });
   return <View style={{ gap: 15 }}>
     <View style={{ gap: 5 }}>
       <Text style={muted}>{[item.project, item.parent].filter(Boolean).join(" / ")}</Text>
@@ -62,14 +61,17 @@ export function ProjectDetail({ item, items, colors, select, scope, dir, compact
         <StateIcon state={item.shown} colors={colors} />
         <Text style={muted}>{stateStyle[item.shown][1]}{item.shown !== item.own ? "（按子事项）" : ""}</Text>
         {!!item.dueText && <Text style={{ ...muted, color: item.isDue ? colors.statusWarning : colors.foregroundMuted }}>{item.dueText}</Text>}
-        <View style={{ flex: 1 }} />
-        {comment}
       </View>
     </View>
-    {/* 需要用户处理的操作放在状态行下面、现状块上面，做成大按钮。 */}
-    {actions.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>{actions}</View>}
+    {/* 操作排：状态行下面、现状块上面。主操作在前，评论、待处理评论、附图在后；后两个点开详细过程。 */}
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {actions}
+      {comment}
+      {item.pendingComments > 0 && button(`${item.pendingComments} 条待处理评论`, () => setOpen(!open), false)}
+      {item.attachments.length > 0 && button(`📎 ${item.attachments.length}`, () => setOpen(!open), false)}
+    </View>
     {editor}
-    {/* 现状块只放日期、现状文字和标签。 */}
+    {/* 现状块只放日期、现状文字和纯展示标签。 */}
     <View style={{ gap: 6, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Text style={{ ...muted, fontWeight: "600" }}>现状</Text>

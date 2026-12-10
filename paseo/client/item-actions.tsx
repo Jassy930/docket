@@ -14,18 +14,18 @@ type Props = {
 const fieldLabel = { reject: "打回意见", comment: "评论内容", decide: "决定内容" };
 
 // 返回按事项标签出现的操作按钮、评论按钮和输入框，由调用方决定摆放。
-// large：项目进展页用的大按钮，主操作填强调色，打回用警示色描边；侧栏不传，保持小按钮。
+// large：项目进展页的操作排，按钮高 30、字号 13；主操作填强调色，打回用警示色描边，其余描边普通样式。侧栏不传，保持小按钮。
 export function useItemActions({ item, target, colors, compact, busy, submit, large = false }: Props) {
   const [draft, setDraft] = useState<{ action: WithNote; target: ItemTarget; text: string } | null>(null);
   function button(label: string, press: () => void, disabled = busy, kind: "plain" | "primary" | "danger" = "plain") {
-    const big = large && kind !== "plain";
-    const fill = big && kind === "primary" ? colors.accent : big ? "transparent" : colors.surface2;
-    const fg = disabled ? colors.foregroundMuted : !big ? colors.accent : kind === "primary" ? colors.accentForeground : colors.statusDanger;
+    const fg = disabled ? colors.foregroundMuted : !large ? colors.accent
+      : kind === "primary" ? colors.accentForeground : kind === "danger" ? colors.statusDanger : colors.foreground;
     return <Pressable key={label} accessibilityRole="button" disabled={disabled} onPress={press}
-      style={big ? { paddingHorizontal: 18, paddingVertical: 9, minHeight: 40, justifyContent: "center", borderRadius: 6,
-        backgroundColor: fill, borderWidth: kind === "danger" ? 1 : 0, borderColor: colors.statusDanger, opacity: disabled ? 0.6 : 1 }
-        : { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: fill }}>
-      <Text style={{ color: fg, fontSize: big ? 15 : undefined, fontWeight: big ? "600" : undefined }}>{label}</Text>
+      style={large ? { paddingHorizontal: 12, minHeight: 30, justifyContent: "center", borderRadius: 6, opacity: disabled ? 0.6 : 1,
+        backgroundColor: kind === "primary" ? colors.accent : "transparent", borderWidth: kind === "primary" ? 0 : 1,
+        borderColor: kind === "danger" ? colors.statusDanger : colors.border }
+        : { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: colors.surface2 }}>
+      <Text style={{ color: fg, fontSize: large ? 13 : undefined, fontWeight: large && kind !== "plain" ? "600" : undefined }}>{label}</Text>
     </Pressable>;
   }
   const open = (action: WithNote) => setDraft({ action, target, text: "" });
@@ -47,7 +47,7 @@ export function useItemActions({ item, target, colors, compact, busy, submit, la
     item.flags.includes("介入") && button("拍板", () => open("decide"), busy, "primary"),
   ].filter(Boolean);
   return {
-    actions, comment: button("评论", () => open("comment")),
+    actions, button, comment: button("评论", () => open("comment")),
     editor: compact && draft ? <Modal transparent visible animationType="slide" onRequestClose={() => setDraft(null)}>
       <View style={{ flex: 1, justifyContent: "flex-end", paddingBottom: 12 }}>{editor}</View>
     </Modal> : editor,
