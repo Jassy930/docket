@@ -6,9 +6,9 @@ A right sidebar keeps your Markdown to-dos beside your terminal. Record a task, 
 
 ## What you see
 
-The 320 px sidebar starts with a title, open count and Progress button. Below it sit a 32 px entry field, Pending / Recent / Projects tabs and a scrolling list. A setup or skill-version notice appears above the entry field when needed. Each row has a 14 px round checkbox, title, expandable detail, status chips, due date and actions. Checked titles are dimmed and struck through. Use the window's theme for chrome, foreground, accent and status colors, 13 px body type and 11–12 px chips.
+The 320 px sidebar starts with a title, open count and Progress button. Below it sit a 32 px entry field, Pending / Recent / Projects tabs and a scrolling list. A setup or skill-version notice appears above the entry field when needed. Each row has a 14 px round checkbox, title, expandable status line (the first detail line when there is none), status chips, due date and actions. Checked titles are dimmed and struck through. Use the window's theme for chrome, foreground, accent and status colors, 13 px body type and 11–12 px chips.
 
-The quick-add dialog is 440 px wide. The progress tab has 280 px project cards with segmented bars across the top, a flexible list of 30 px rows on the left and a 560 px inspector on the right. The inspector shows the selected task's details, conversation, instructions, prerequisites, dependents and subtasks.
+The quick-add dialog is 440 px wide. The progress tab has 280 px project cards with segmented bars across the top, a flexible list of 30 px rows on the left and a 560 px inspector on the right. The inspector opens with a status block: the leader's dated one-to-three-sentence status (or the first detail line for older tasks), the tags that need the user and their buttons. Below it a collapsed History lists reports, decisions, comments, replies, feedback and attachments newest first, then the remaining details and the instructions. Prerequisites, dependents and subtasks follow.
 
 ## How it behaves
 

@@ -4,7 +4,7 @@ import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
 import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { Item, itemsChanged, listItems, readImage } from "../shared/items";
 import { loadConfig, listFiles, parseFile, projectFile, keyOf, dueLabel, isDue, itemViews, ui,
-  attachmentFields, findItem, resolveAttachmentDir, threadEntry, threadHeading, ymd } from "./generated/core.js";
+  attachmentFields, findItem, resolveAttachmentDir, threadEntry, threadHeading, ymd, summary, timeline } from "./generated/core.js";
 
 type ParsedItem = ReturnType<typeof parseFile>[number];
 
@@ -24,21 +24,30 @@ export async function readItemImage(config: ReturnType<typeof loadConfig>, { fil
   return `data:image/${mime};base64,${bytes.toString("base64")}`;
 }
 
+type Entry = NonNullable<ReturnType<typeof threadEntry>>;
+function heading(entry: Entry, lang: string) {
+  const { kind, meta } = threadHeading(entry, lang);
+  return { heading: `${kind} · ${meta}`, text: entry.text };
+}
+
 export function displayItem(item: ParsedItem, today: string, lang: string): Item {
   const { title, done, indent, detail, prompt, thread, comments, flags, tags, due, agent } = item;
   const date = due ? dueLabel(due, today, lang) : null;
+  const attachments = images(item);
+  const { rest, ...status } = summary(item);
   return {
-    key: keyOf(item), file: item.file, attachments: images(item), line: item.line, nth: item.nth, title, done, indent, detail, flags, tags, due, agent,
+    key: keyOf(item), file: item.file, attachments, line: item.line, nth: item.nth, title, done, indent, detail, flags, tags, due, agent,
+    status, rest,
+    history: timeline(item, today).flatMap((row: { entry?: Entry; attachment?: Item["attachments"][number] }): Item["history"] => row.entry
+      ? [heading(row.entry, lang)]
+      : attachments.includes(row.attachment!) ? [{ image: attachments.indexOf(row.attachment!) }] : []),
     dueText: date?.text ?? null,
     dueLevel: (date?.level ?? null) as Item["dueLevel"],
     isDue: isDue(item, today),
     pendingComments: comments.filter((comment: { done: boolean }) => !comment.done).length,
     // 对话行已经单独显示，引用区只保留原文中的指令。
     prompt: prompt.split("\n").filter(line => !threadEntry(line) && !attachmentFields(line)).join("\n"),
-    thread: thread.map((entry: NonNullable<ReturnType<typeof threadEntry>>) => {
-      const { kind, meta } = threadHeading(entry, lang);
-      return { heading: `${kind} · ${meta}`, text: entry.text };
-    }),
+    thread: thread.map((entry: Entry) => heading(entry, lang)),
   };
 }
 

@@ -3,7 +3,7 @@ var protocol = {
   zh: {
     attachment: "附图",
     tags: { approval: "待确认", intervention: "介入", acceptance: "待验收", research: "调研", hub: "hub" },
-    kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", reply: "回复" },
+    kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", reply: "回复", report: "汇报", status: "现状" },
     roles: { pending: "待处理", resolved: "已处理", user: "用户", leader: "leader" },
     events: {
       confirm: "用户在面板确认了",
@@ -20,7 +20,7 @@ var protocol = {
   en: {
     attachment: "Attachment",
     tags: { approval: "to-confirm", intervention: "needs-you", acceptance: "to-accept", research: "survey", hub: "hub" },
-    kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", reply: "Reply" },
+    kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", reply: "Reply", report: "Report", status: "Status" },
     roles: { pending: "pending", resolved: "resolved", user: "user", leader: "leader" },
     events: {
       confirm: "The user confirmed",
@@ -97,6 +97,8 @@ function threadEntry(line) {
     if (!kind || end < 0 || !line.startsWith(p.colon.trimEnd(), end + p.close.length))
       continue;
     const separator = line.startsWith(p.colon, end + p.close.length) ? p.colon : p.colon.trimEnd();
+    if ((kind === "status" || kind === "report") && !/^\d{4}-\d{2}-\d{2}/.test(line.slice(start + p.open.length)))
+      continue;
     return {
       kind: kinds[kind],
       meta: translateMeta(line.slice(start + p.open.length, end), p, protocol.zh),
@@ -203,11 +205,13 @@ var ui = {
     chooseTask: "在左边点一条事项，这里显示它的详情、依赖和操作。",
     commentButton: "\uD83D\uDCAC 评论",
     childState: "（按子事项）",
-    details: "现状",
+    details: "详情",
+    status: "现状",
+    noStatus: "还没有现状",
+    process: "详细过程",
     attachments: "附图",
     openImage: "打开原图",
     attachCommand: (script, space) => `bun ${script} "<事项当前整行>" --space ${space} [--nth N] "<图片路径>" ["说明"]`,
-    conversation: "对话",
     instructions: "给 agent 的 prompt",
     escape: "Esc",
     promptOpen: "prompt ▾",
@@ -356,10 +360,12 @@ var ui = {
     commentButton: "\uD83D\uDCAC Comment",
     childState: " (from subtasks)",
     details: "Details",
+    status: "Status",
+    noStatus: "No status yet",
+    process: "History",
     attachments: "Attachments",
     openImage: "Open original image",
     attachCommand: (script, space) => `bun ${script} "<current full item line>" --space ${space} [--nth N] "<image path>" ["caption"]`,
-    conversation: "Conversation",
     instructions: "Agent prompt",
     escape: "Esc",
     promptOpen: "Prompt ▾",
@@ -439,7 +445,10 @@ var ui = {
 };
 function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
-  const body = [item.title, item.prompt || item.detail].filter(Boolean).join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
+  const instructed = item.prompt.split(`
+`).some((line) => line && !threadEntry(line));
+  const body = [item.title, instructed ? item.prompt : [item.detail, item.prompt].filter(Boolean).join(`
+`)].filter(Boolean).join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
   if (lang === "zh")
     return [
       to ? "接下来请推进这条 todo 事项：" : "",
@@ -488,6 +497,11 @@ function parse(text, group = null) {
       }
       const txt = line.trim();
       const key = txt.startsWith(">") ? "prompt" : "detail";
+      const status = key === "detail" && !last.detail && !last.status && threadEntry(txt);
+      if (status?.kind === kinds.status) {
+        last.status = { date: status.meta.split(protocol.zh.comma)[0], text: status.text };
+        continue;
+      }
       const body2 = key === "prompt" ? txt.replace(/^>\s?/, "") : txt;
       const attachment = key === "prompt" && attachmentEntry(body2);
       if (attachment) {
@@ -518,6 +532,7 @@ function parse(text, group = null) {
       done: m[2] !== " ",
       parent: stack.at(-1)?.title ?? null,
       title: title.replace(/\s+/g, " ").trim(),
+      status: null,
       detail: "",
       prompt: "",
       thread: [],
@@ -631,19 +646,32 @@ function resolveComments(text, line, nth, date, reply, lang = "zh") {
 }
 var ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 var isDue = (it, today) => !it.done && it.due !== null && it.due <= today;
+var fullDate = (date, today) => date.length === 5 ? `${Number(today.slice(0, 4)) - Number(date > today.slice(5))}-${date}` : date;
+function summary(it) {
+  if (it.status)
+    return { ...it.status, rest: it.detail };
+  const [text = "", ...rest] = it.detail.split(`
+`);
+  return { date: null, text, rest: rest.join(`
+`) };
+}
+function timeline(it, today) {
+  const rows = [
+    ...it.thread.map((entry) => ({ date: entry.meta.split(protocol.zh.comma)[0], entry })),
+    ...it.attachments.map((attachment) => ({ date: attachment.date, attachment }))
+  ].map((row, k) => ({ row, k, sort: fullDate(row.date, today) }));
+  return rows.sort((a, b) => b.sort.localeCompare(a.sort) || b.k - a.k).map((x) => x.row);
+}
 var entryDate = /^(?:[^()（）:：\n]+?\s*[（(:：]\s*)?((?:\d{4}-)?\d{2}-\d{2})(?=$|[\s,，)）：:])/;
 function lastActivity(item, today, statusMs = 0) {
-  let latest = item.doneAt ?? "";
+  let latest = item.status?.date > (item.doneAt ?? "") ? item.status.date : item.doneAt ?? "";
   for (const line of (item.detail + `
 ` + item.prompt).split(`
 `)) {
     let date = entryDate.exec(line)?.[1];
     if (!date)
       continue;
-    if (date.length === 5) {
-      const year = Number(today.slice(0, 4)) - Number(date > today.slice(5));
-      date = year + "-" + date;
-    }
+    date = fullDate(date, today);
     if (date > latest)
       latest = date;
   }
@@ -749,6 +777,22 @@ function addPromptLine(text, line, nth, note) {
   lines.splice(j, 0, `${" ".repeat(indent + 2)}> ${note.replace(/\s*\n\s*/g, " ")}`);
   return lines.join(`
 `);
+}
+function setStatus(text, line, nth, date, status, report, lang = "zh") {
+  const lines = (text ?? "").split(`
+`);
+  const i = locate(lines, line, nth);
+  if (i < 0)
+    return text;
+  const entry = promptLine(lang, "status", date, status.replace(/\s*\n\s*/g, " "), "leader");
+  const k = lines.slice(i + 1, ownEnd(lines, i)).findIndex((l) => !l.trim().startsWith(">")) + i + 1;
+  if (k > i && threadEntry(lines[k].trim())?.kind === kinds.status)
+    lines[k] = /^\s*/.exec(lines[k])[0] + entry;
+  else
+    lines.splice(i + 1, 0, " ".repeat(/^\s*/.exec(line)[0].length + 2) + entry);
+  const out = lines.join(`
+`);
+  return report ? addPromptLine(out, line, nth, promptLine(lang, "report", date, report, "leader")) : out;
 }
 var neededIds = (items) => new Set(items.filter((it) => !it.done).flatMap((it) => it.deps));
 function archive(text, today, days = 3, needed = neededIds(parse(text))) {
@@ -967,6 +1011,9 @@ async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
       case "comment":
         next = addComment(cur, line, nth, date, note, lang);
         break;
+      case "status":
+        next = setStatus(cur, line, nth, date, note.status, note.report, lang);
+        break;
       case "attach":
         if (it.attachments.some((a) => a.path === note.path && a.caption === note.caption))
           return { it, date };
@@ -1073,7 +1120,9 @@ function roleValues(config, bin) {
     FEEDBACK_LINE: promptLine(lang, "feedback", "YYYY-MM-DD", "…"),
     COMMENT_LINE: promptLine(lang, "comment", "YYYY-MM-DD", "…", "pending"),
     RESOLVED_LINE: promptLine(lang, "comment", "YYYY-MM-DD", "…", "resolved"),
-    REPLY_LINE: promptLine(lang, "reply", "YYYY-MM-DD", "…", "leader")
+    REPLY_LINE: promptLine(lang, "reply", "YYYY-MM-DD", "…", "leader"),
+    STATUS_LINE: promptLine(lang, "status", "YYYY-MM-DD", "…", "leader"),
+    REPORT_LINE: promptLine(lang, "report", "YYYY-MM-DD", "…", "leader")
   };
 }
 // ../mods/docket/bin/attachments.js
@@ -1126,9 +1175,9 @@ async function attachImage(config, selected, file, caption, source) {
   return path;
 }
 // roles/zh/leader.md
-var leader_default = "# Docket 负责会话说明\n\n你负责 {{PROJECT}}。收到通知后重读 `{{TODO_DIR}}/<项目>.md`，用 Paseo 的 `list_agents`、`get_agent_status` 核对执行会话。只处理当前项目；中枢派发时须指定已有 leader 的项目。\n\n## 确认与派发\n\n事项标题行用 `- [ ] 标题`，下一行缩进写详情，缩进的引用行写给执行者的指令。子项多缩进两个空格，期限用 `@YYYY-MM-DD`，前置事项用全局唯一的 `id:`，依赖用 `dep:`。需要用户同意的工作先标 `{{TAG_approval}}`，等用户在面板确认。确认后重读当前整行，依赖完成再调用 `docket_dispatch`，传项目键、整行（含缩进）和可选的 provider。同文件完全相同的行用从零起算的 nth 区分。续推原执行者用 to 指定其 Paseo ID。工具会写入 agent: 并给执行者汇报方式。\n\n收到 `[docket 汇报 from …]` 时，核对来源、成果和证据。达到验收条件后写下结论，给事项加 `{{TAG_acceptance}}`，由用户在面板验收。\n\n## 验收收尾\n\n收到验收通知后核对事项已勾选并带有 done: 日期，检查已解锁的依赖，把结果告诉用户。\n\n## 打回后续办\n\n重读事项中的 `> {{FEEDBACK_LINE}}`。面板优先把原任务和意见发回原执行会话。收到改派通知时核实原会话状态，再续推或重新派发。\n\n## 用户拍板\n\n需要用户决定时，加 `{{TAG_intervention}}`，在引用行写明问题。用户在面板拍板后，重读 `> {{DECISION_LINE}}`，按记录的决定推进。\n\n## 处理评论\n\n重读待处理的 `> {{COMMENT_LINE}}`，处理后调用 `docket_comment_done`，传项目、当前整行、nth 和一句话回复。同一事项的待处理评论会一起标为已处理。\n";
+var leader_default = "# Docket 负责会话说明\n\n你负责 {{PROJECT}}。收到通知后重读 `{{TODO_DIR}}/<项目>.md`，用 Paseo 的 `list_agents`、`get_agent_status` 核对执行会话。只处理当前项目；中枢派发时须指定已有 leader 的项目。\n\n## 现状与汇报\n\n每条事项详情的第一行是现状：`{{STATUS_LINE}}`。用一到三句写清做到哪一步、等用户做什么（没有就不写）、下一步。用户平时只看这一行，它要能脱离对话看懂。派发、核实执行结果、加或去 `{{TAG_approval}}`、`{{TAG_intervention}}`、`{{TAG_acceptance}}`、验收收尾之后，都要改写现状。每条事项只有一条现状，原地改写，不追加。\n\n每次向用户汇报时，同时追加一条 `> {{REPORT_LINE}}` 作为过程记录。面板把汇报、决定、评论、回复、验收意见和附图按时间倒序放在“详细过程”里。不要手改现状行。\n\n改写现状时调用 `docket_status`，传项目、当前整行、nth 和 status；向用户汇报时再传 report。\n\n## 确认与派发\n\n事项标题行用 `- [ ] 标题`，下一行缩进写详情，缩进的引用行写给执行者的指令。子项多缩进两个空格，期限用 `@YYYY-MM-DD`，前置事项用全局唯一的 `id:`，依赖用 `dep:`。需要用户同意的工作先标 `{{TAG_approval}}`，等用户在面板确认。确认后重读当前整行，依赖完成再调用 `docket_dispatch`，传项目键、整行（含缩进）和可选的 provider。同文件完全相同的行用从零起算的 nth 区分。续推原执行者用 to 指定其 Paseo ID。工具会写入 agent: 并给执行者汇报方式。\n\n收到 `[docket 汇报 from …]` 时，核对来源、成果和证据。达到验收条件后写下结论，给事项加 `{{TAG_acceptance}}`，由用户在面板验收。\n\n## 验收收尾\n\n收到验收通知后核对事项已勾选并带有 done: 日期，检查已解锁的依赖，把结果告诉用户。\n\n## 打回后续办\n\n重读事项中的 `> {{FEEDBACK_LINE}}`。面板优先把原任务和意见发回原执行会话。收到改派通知时核实原会话状态，再续推或重新派发。\n\n## 用户拍板\n\n需要用户决定时，加 `{{TAG_intervention}}`，在引用行写明问题。用户在面板拍板后，重读 `> {{DECISION_LINE}}`，按记录的决定推进。\n\n## 处理评论\n\n重读待处理的 `> {{COMMENT_LINE}}`，处理后调用 `docket_comment_done`，传项目、当前整行、nth 和一句话回复。同一事项的待处理评论会一起标为已处理。\n";
 // roles/en/leader.md
-var leader_default2 = "# Docket leader guide\n\nYou coordinate {{PROJECT}}. On each notification, reread `{{TODO_DIR}}/<project>.md` and check the worker with Paseo's `list_agents` and `get_agent_status`. Work in your assigned project. A hub can dispatch to a project with an appointed leader.\n\n## Confirmation and dispatch\n\nUse `- [ ] Title` for an item, an indented line for details and an indented blockquote for worker instructions. Indent children two more spaces. Use `@YYYY-MM-DD` for a deadline, a globally unique `id:` for a prerequisite and `dep:` for dependencies. Mark work needing approval with `{{TAG_approval}}`. After the user confirms in the panel, reread the exact line. Once dependencies are complete, call `docket_dispatch` with the project key, the entire line including indentation, and an optional provider. Use zero-based nth for identical lines in one file. To continue in an existing session, pass its Paseo ID as to. Dispatch records agent: and tells the worker how to report.\n\nWhen a `[docket 汇报 from …]` message arrives, verify the sender, outcome and evidence. Record the result and add `{{TAG_acceptance}}` when ready for the user to accept in the panel.\n\n## Acceptance and cleanup\n\nOn acceptance, verify the checkbox and done: date, check which dependencies have cleared, and report the result to the user.\n\n## Requested changes\n\nRead the saved `> {{FEEDBACK_LINE}}`. The panel sends the task and feedback to the original worker when available. If you receive a reassignment notice, check the original session before resuming or dispatching again.\n\n## User decisions\n\nAdd `{{TAG_intervention}}` and quote the question when the user needs to decide. After a panel decision, read `> {{DECISION_LINE}}` and follow the recorded answer.\n\n## Handling comments\n\nAddress the pending `> {{COMMENT_LINE}}`, then call `docket_comment_done` with the project, current full line, nth and a one-sentence reply. This resolves all pending comments on the selected item.\n";
+var leader_default2 = "# Docket leader guide\n\nYou coordinate {{PROJECT}}. On each notification, reread `{{TODO_DIR}}/<project>.md` and check the worker with Paseo's `list_agents` and `get_agent_status`. Work in your assigned project. A hub can dispatch to a project with an appointed leader.\n\n## Status and reports\n\nThe first detail line of every item is its status: `{{STATUS_LINE}}`. In one to three sentences, say where the work stands, what the user needs to do (omit this if nothing) and the next step. The user reads only this line day to day, so it must make sense without the conversation. Rewrite it after you dispatch, verify a worker's result, add or remove `{{TAG_approval}}`, `{{TAG_intervention}}` or `{{TAG_acceptance}}`, and finish acceptance cleanup. Each item has one status, rewritten in place rather than appended.\n\nWhenever you report to the user, also append `> {{REPORT_LINE}}` as a record. The panel lists reports, decisions, comments, replies, review feedback and attachments newest first under History. Do not edit the status line by hand.\n\nTo rewrite the status, call `docket_status` with the project, current full line, nth and status. Add report when you report to the user.\n\n## Confirmation and dispatch\n\nUse `- [ ] Title` for an item, an indented line for details and an indented blockquote for worker instructions. Indent children two more spaces. Use `@YYYY-MM-DD` for a deadline, a globally unique `id:` for a prerequisite and `dep:` for dependencies. Mark work needing approval with `{{TAG_approval}}`. After the user confirms in the panel, reread the exact line. Once dependencies are complete, call `docket_dispatch` with the project key, the entire line including indentation, and an optional provider. Use zero-based nth for identical lines in one file. To continue in an existing session, pass its Paseo ID as to. Dispatch records agent: and tells the worker how to report.\n\nWhen a `[docket 汇报 from …]` message arrives, verify the sender, outcome and evidence. Record the result and add `{{TAG_acceptance}}` when ready for the user to accept in the panel.\n\n## Acceptance and cleanup\n\nOn acceptance, verify the checkbox and done: date, check which dependencies have cleared, and report the result to the user.\n\n## Requested changes\n\nRead the saved `> {{FEEDBACK_LINE}}`. The panel sends the task and feedback to the original worker when available. If you receive a reassignment notice, check the original session before resuming or dispatching again.\n\n## User decisions\n\nAdd `{{TAG_intervention}}` and quote the question when the user needs to decide. After a panel decision, read `> {{DECISION_LINE}}` and follow the recorded answer.\n\n## Handling comments\n\nAddress the pending `> {{COMMENT_LINE}}`, then call `docket_comment_done` with the project, current full line, nth and a one-sentence reply. This resolves all pending comments on the selected item.\n";
 export {
   ymd,
   writeItem,
@@ -1137,11 +1186,14 @@ export {
   unflag,
   ui,
   toggle,
+  timeline,
   threadHeading,
   threadEntry,
   tags,
+  summary,
   subProgress,
   slug,
+  setStatus,
   setAgent,
   roles,
   roleValues,

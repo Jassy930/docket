@@ -23,6 +23,7 @@ const TAG = /(^|\s)#(?!\d+(?=\s|$))([^\s#]+)(?=\s|$)/g;
 // group 由文件名决定，收件箱用 null；
 // detail 是紧跟在事项下面、缩进更深的非事项行（Markdown 列表项的续行），去掉缩进后用换行连起来，没有就是 ""；
 // 其中以 ">" 开头的行（引用行）是给 agent 的 prompt，单独放进 prompt（去掉 "> "），不算进 detail。
+// 详情第一行如果是 leader 写的现状行（格式见 promptLine 的 status），放进 status: { date, text }，不算进 detail。
 // detail 给人看，prompt 给 agent：派发时有 prompt 就发“标题 + prompt”，没有才发“标题 + 详情”。
 export function parse(text, group = null) {
   const seen = new Map();
@@ -36,6 +37,11 @@ export function parse(text, group = null) {
       if (!deeper) { last = null; continue; }
       const txt = line.trim();
       const key = txt.startsWith(">") ? "prompt" : "detail";
+      const status = key === "detail" && !last.detail && !last.status && threadEntry(txt);
+      if (status?.kind === kinds.status) {
+        last.status = { date: status.meta.split(protocol.zh.comma)[0], text: status.text };
+        continue;
+      }
       const body = key === "prompt" ? txt.replace(/^>\s?/, "") : txt;
       const attachment = key === "prompt" && attachmentEntry(body);
       if (attachment) {
@@ -61,6 +67,7 @@ export function parse(text, group = null) {
       line, nth, indent: m[1].length, done: m[2] !== " ",
       parent: stack.at(-1)?.title ?? null,
       title: title.replace(/\s+/g, " ").trim(),
+      status: null,
       detail: "",
       prompt: "",
       // prompt 里的对话行（用户评论 / 回复 / 决定 / 验收意见），面板单独显示成“对话”；comments 是其中的用户评论及处理状态。
@@ -187,19 +194,35 @@ export const ymd = (d) =>
 // 今天到期或已过期、且未完成。
 export const isDue = (it, today) => !it.done && it.due !== null && it.due <= today;
 
+// 只有月日的旧记录补上年份；跨年时，十二月的记录属于上一年。
+const fullDate = (date, today) =>
+  date.length === 5 ? `${Number(today.slice(0, 4)) - Number(date > today.slice(5))}-${date}` : date;
+
+// 一行摘要：有现状用现状，旧事项退回详情第一行。rest 是摘要之外、放进详细过程的详情。
+export function summary(it) {
+  if (it.status) return { ...it.status, rest: it.detail };
+  const [text = "", ...rest] = it.detail.split("\n");
+  return { date: null, text, rest: rest.join("\n") };
+}
+
+// 详细过程：对话行（汇报、决定、评论、回复、验收意见）和附图按日期倒序，同一天里文件中靠后的在前。
+export function timeline(it, today) {
+  const rows = [
+    ...it.thread.map(entry => ({ date: entry.meta.split(protocol.zh.comma)[0], entry })),
+    ...it.attachments.map(attachment => ({ date: attachment.date, attachment })),
+  ].map((row, k) => ({ row, k, sort: fullDate(row.date, today) }));
+  return rows.sort((a, b) => b.sort.localeCompare(a.sort) || b.k - a.k).map(x => x.row);
+}
+
 // 引用正文可能提到计划日期。只取记录开头或标题后的日期，附图日期由解析器单独保存。
 const entryDate = /^(?:[^()（）:：\n]+?\s*[（(:：]\s*)?((?:\d{4}-)?\d{2}-\d{2})(?=$|[\s,，)）：:])/;
 
 export function lastActivity(item, today, statusMs = 0) {
-  let latest = item.doneAt ?? "";
+  let latest = item.status?.date > (item.doneAt ?? "") ? item.status.date : item.doneAt ?? "";
   for (const line of (item.detail + "\n" + item.prompt).split("\n")) {
     let date = entryDate.exec(line)?.[1];
     if (!date) continue;
-    if (date.length === 5) {
-      // 旧记录只有月日；跨年时，十二月的记录属于上一年。
-      const year = Number(today.slice(0, 4)) - Number(date > today.slice(5));
-      date = year + "-" + date;
-    }
+    date = fullDate(date, today);
     if (date > latest) latest = date;
   }
   for (const image of item.attachments) if (image.date > latest) latest = image.date;
@@ -295,6 +318,19 @@ export function addPromptLine(text, line, nth, note) {
   while (j < lines.length && lines[j].trim() !== "" && !ITEM.test(lines[j]) && /^\s*/.exec(lines[j])[0].length > indent) j++;
   lines.splice(j, 0, `${" ".repeat(indent + 2)}> ${note.replace(/\s*\n\s*/g, " ")}`);
   return lines.join("\n");
+}
+
+// 现状写在事项详情第一行，每个事项最多一条：已有就原地改写，没有就插在事项行下面。可选再追加一条汇报引用行。
+export function setStatus(text, line, nth, date, status, report, lang = "zh") {
+  const lines = (text ?? "").split("\n");
+  const i = locate(lines, line, nth);
+  if (i < 0) return text;
+  const entry = promptLine(lang, "status", date, status.replace(/\s*\n\s*/g, " "), "leader");
+  const k = lines.slice(i + 1, ownEnd(lines, i)).findIndex(l => !l.trim().startsWith(">")) + i + 1;
+  if (k > i && threadEntry(lines[k].trim())?.kind === kinds.status) lines[k] = /^\s*/.exec(lines[k])[0] + entry;
+  else lines.splice(i + 1, 0, " ".repeat(/^\s*/.exec(line)[0].length + 2) + entry);
+  const out = lines.join("\n");
+  return report ? addPromptLine(out, line, nth, promptLine(lang, "report", date, report, "leader")) : out;
 }
 
 // 归档：顶层事项完成满 days 天且所有子事项均已勾选，才连同详情和 prompt 移出。

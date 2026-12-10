@@ -11,7 +11,7 @@ type Props = {
   scope: readonly [host: string, settingsRevision: string | undefined];
 };
 
-function AttachmentRow({ item, image, colors, scope }: Props & { image: Item["attachments"][number] }) {
+export function AttachmentRow({ item, image, colors, scope }: Props & { image: Item["attachments"][number] }) {
   const read = useRpc(readImage);
   const input = { file: item.file, line: item.line, nth: item.nth, name: image.path };
   const query = useQuery({ queryKey: ["docket", ...scope, "read-image", input], queryFn: () => read(input), retry: false });

@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { appointLeader, listProjectKeys } from "../shared/leader";
 import { assignAgent, attachImage, checkDispatch, dispatchTask, findItem, leaderEn, leaderZh, listFiles, loadConfig,
-  loadItems, resolveComment, roleValues, ui, ymd } from "./generated/core.js";
+  loadItems, resolveComment, roleValues, ui, writeItem, ymd } from "./generated/core.js";
 import { createHost, reportTool, supportsDocketTools, type Host } from "./host";
 
 type Config = ReturnType<typeof loadConfig>;
@@ -108,6 +108,19 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
             const item = findItem(loadItems(current), line, nth, project, current.lang);
             const result = await resolveComment(current, item, reply, ymd(new Date()));
             return { text: JSON.stringify(result), structuredContent: result };
+          } catch (error) { return failure(error); }
+        },
+      }), defineAgentTool({
+        name: "docket_status",
+        description: "Rewrite the item's status (one to three sentences at the top of its detail, in place). Add report when you are reporting to the user, to append a dated report line.",
+        input: selection.extend({ status: z.string().trim().min(1), report: z.string().trim().min(1).optional() }),
+        async execute({ project, line, nth, status, report }) {
+          try {
+            checkProject(labels, project);
+            const current = await config();
+            const item = findItem(loadItems(current), line, nth, project, current.lang);
+            const { date } = await writeItem(current, item, "status", { status, report }, ymd(new Date()));
+            return { text: `已更新「${item.title}」的现状（${date}）${report ? "并追加汇报" : ""}` };
           } catch (error) { return failure(error); }
         },
       }));

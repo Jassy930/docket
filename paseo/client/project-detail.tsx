@@ -1,10 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Markdown } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { ProgressItem, ProgressState } from "../shared/projects";
 
-import { Attachments, type AttachmentScope } from "./attachments";
+import { AttachmentRow, type AttachmentScope } from "./attachments";
+import { ItemActions, type ItemTarget, type SubmitAction } from "./item-actions";
 
 export type Colors = PluginTheme["colors"];
 export const stateStyle = {
@@ -27,9 +28,13 @@ function Section({ title, children, colors }: { title: string; children: ReactNo
   </View>;
 }
 
-type DetailProps = { scope: AttachmentScope; item: ProgressItem; items: ProgressItem[]; colors: Colors; select: (item: ProgressItem) => void };
+type DetailProps = {
+  scope: AttachmentScope; item: ProgressItem; items: ProgressItem[]; colors: Colors; select: (item: ProgressItem) => void;
+  dir: string; compact: boolean; busy: boolean; submit: SubmitAction;
+};
 
-export function ProjectDetail({ item, items, colors, select, scope }: DetailProps) {
+export function ProjectDetail({ item, items, colors, select, scope, dir, compact, busy, submit }: DetailProps) {
+  const [open, setOpen] = useState(false);
   const muted = { color: colors.foregroundMuted, fontSize: 12 };
   function link(index: number, key: string, indent = 0) {
     const target = items[index];
@@ -41,7 +46,10 @@ export function ProjectDetail({ item, items, colors, select, scope }: DetailProp
       </Text>
     </Pressable>;
   }
-  const metadata = [...item.flags, ...item.tags].map(tag => "#" + tag);
+  const metadata = item.tags.map(tag => "#" + tag);
+  const flagColors: Record<string, string> = { 待确认: colors.statusWarning, 介入: colors.statusDanger, 待验收: colors.statusSuccess };
+  const target: ItemTarget = { dir, file: item.file, line: item.line, nth: item.nth };
+  const quoted = { borderLeftWidth: 2, borderColor: colors.accent, paddingLeft: 8 };
   if (item.agent) metadata.push("agent:" + item.agent);
   if (item.pendingComments) metadata.push(`${item.pendingComments} 条待处理评论`);
   return <View style={{ gap: 15 }}>
@@ -56,15 +64,31 @@ export function ProjectDetail({ item, items, colors, select, scope }: DetailProp
       </View>
       {metadata.length > 0 && <Text selectable style={muted}>{metadata.join("   ")}</Text>}
     </View>
-    {!!item.detail && <Section title="详情" colors={colors}><Markdown>{item.detail}</Markdown></Section>}
-    <Attachments {...{ item, colors, scope }} />
-    {item.thread.length > 0 && <Section title="对话" colors={colors}>{item.thread.map((entry, i) =>
-      <View key={i} style={{ borderLeftWidth: 2, borderColor: colors.accent, paddingLeft: 8 }}>
-        <Text style={muted}>{entry.heading}</Text><Markdown>{entry.text}</Markdown>
-      </View>)}</Section>}
-    {!!item.prompt && <Section title="执行指令" colors={colors}>
-      <View style={{ borderLeftWidth: 2, borderColor: colors.border, paddingLeft: 8 }}><Markdown>{item.prompt}</Markdown></View>
-    </Section>}
+    {/* 现状块始终排在详情最上面，需要用户处理的标签和按钮也在这里。 */}
+    <View style={{ gap: 6, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Text style={{ ...muted, fontWeight: "600" }}>现状</Text>
+        {!!item.status.date && <Text style={muted}>{item.status.date}</Text>}
+      </View>
+      <Text selectable style={{ color: item.status.text ? colors.foreground : colors.foregroundMuted }}>{item.status.text || "还没有现状"}</Text>
+      {!item.done && item.flags.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {item.flags.map(flag => <Text key={flag} style={{ color: flagColors[flag], fontSize: 12 }}>#{flag}</Text>)}
+      </View>}
+      <ItemActions {...{ item, target, colors, compact, busy, submit }} />
+    </View>
+    {(item.history.length > 0 || !!item.rest || !!item.prompt) && <Pressable accessibilityRole="button"
+      accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>
+      <Text style={{ ...muted, fontWeight: "600" }}>{open ? "▾" : "▸"} 详细过程</Text>
+    </Pressable>}
+    {open && <View style={{ gap: 10 }}>
+      {item.history.map((entry, i) => "image" in entry
+        ? <AttachmentRow key={i} {...{ item, colors, scope }} image={item.attachments[entry.image]} />
+        : <View key={i} style={quoted}><Text style={muted}>{entry.heading}</Text><Markdown>{entry.text}</Markdown></View>)}
+      {!!item.rest && <Section title="详情" colors={colors}><Markdown>{item.rest}</Markdown></Section>}
+      {!!item.prompt && <Section title="执行指令" colors={colors}>
+        <View style={{ borderLeftWidth: 2, borderColor: colors.border, paddingLeft: 8 }}><Markdown>{item.prompt}</Markdown></View>
+      </Section>}
+    </View>}
     {item.prerequisites.length > 0 && <Section title={`前置事项 · ${item.met}/${item.prerequisites.length} 已完成`} colors={colors}>
       {item.prerequisites.map(({ id, index }, n) => index === null
         ? <Text key={n} style={{ color: colors.statusDanger }}>未找到 {id}</Text> : link(index, String(n)))}

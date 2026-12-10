@@ -1,9 +1,9 @@
 import { type PluginScreenProps, useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { dataSettings } from "../shared/settings";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { itemsChanged } from "../shared/items";
+import { actOnItem, type ActionInput, itemsChanged } from "../shared/items";
 import { type Project, type ProgressItem, projectProgress } from "../shared/projects";
 import { type Colors, ProjectDetail, StateIcon, stateStyle } from "./project-detail";
 
@@ -53,6 +53,8 @@ export function ProjectsScreen({ host, params, layout: { compact }, theme: { col
   const read = useRpc(projectProgress);
   const query = useQuery({ queryKey: ["docket", host.id, "project-progress", revision], queryFn: () => read({}), retry: false });
   const changes = useSubscription(itemsChanged, { revision }, () => { void query.refetch(); });
+  const act = useRpc(actOnItem);
+  const mutation = useMutation({ mutationFn: (input: ActionInput) => act(input), onSettled: () => query.refetch() });
   const [projectFile, setProject] = useState<Project["file"] | null>(null);
   const [selection, setSelection] = useState<ProgressItem["key"]>();
   const [detailOpen, setDetailOpen] = useState(false);
@@ -81,6 +83,7 @@ export function ProjectsScreen({ host, params, layout: { compact }, theme: { col
     colors={colors} onPress={() => setProject(project === picked ? null : project.file)} />);
   return <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
     {changes.status === "error" && <Text style={{ color: colors.statusDanger }}>自动刷新失败 · {changes.error.message}</Text>}
+    {mutation.isError && <Text selectable style={{ color: colors.statusDanger, padding: 8 }}>{mutation.error.message}</Text>}
     {query.isError ? <Pressable onPress={() => query.refetch()} accessibilityRole="button" style={{ padding: 12 }}>
       <Text style={{ color: colors.statusDanger }}>{query.error.message} · 重试</Text>
     </Pressable> : !data || !projects.length ? <Text style={{ ...muted, padding: 16 }}>{data ? "没有未完成的项目。" : "正在读取项目…"}</Text>
@@ -114,7 +117,9 @@ export function ProjectsScreen({ host, params, layout: { compact }, theme: { col
           {(!compact || detailOpen) && <ScrollView key={selected?.key ?? "empty"} style={{ flex: compact ? 1 : 0.85, backgroundColor: colors.surface1,
             borderLeftWidth: compact ? 0 : 1, borderColor: colors.border }} contentContainerStyle={{ padding: 16, gap: 14 }}>
             {compact && <Pressable accessibilityRole="button" onPress={() => setDetailOpen(false)}><Text style={{ color: colors.accent }}>‹ 返回项目进展</Text></Pressable>}
-            {selected ? <ProjectDetail scope={[host.id, revision]} item={selected} items={data.items} colors={colors} select={select} />
+            {selected ? <ProjectDetail scope={[host.id, revision]} item={selected} items={data.items} colors={colors} select={select}
+              dir={data.dir} compact={compact} busy={mutation.isPending}
+              submit={(input, onWritten) => mutation.mutate(input, { onSuccess: onWritten })} />
               : <Text style={muted}>{selection ? "选中的事项已移出清单。" : "选择一条事项查看详情。"}</Text>}
           </ScrollView>}
         </View>

@@ -7,7 +7,7 @@ import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
   props, setShared, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
-import { parseFile, projectFile, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority } from "./todo.js";
+import { parseFile, projectFile, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
@@ -41,6 +41,7 @@ export default class Todo extends View {
     this.badge = undefined; // 上次设的角标，变了才再调 setBadge
     this.busy = new Set(); // 正在派发的事项，防连点
     this.open = new Set(); // 展开了详情的事项
+    this.processOpen = new Set(); // 项目进展里展开了详细过程的事项（keyOf）
     this.picking = null; // 正在选 agent 的事项
     const savedFilter = localStorage.getItem("filter");
     this.filter = Object.hasOwn(ui.en.tabs, savedFilter) ? savedFilter : "pending";
@@ -584,13 +585,15 @@ export default class Todo extends View {
 
   toggleOpen(cx, key) { this.open.has(key) ? this.open.delete(key) : this.open.add(key); cx.notify(); }
 
-  // 详情（折叠成一行，点击展开）和展开后的 prompt。
+  // 现状折叠成一行（旧事项用详情第一行），点击展开现状和全部详情；展开后还有 prompt。
   body(t, it, i, f) {
+    const sum = summary(it);
+    const full = [it.status && `${this.ui.status} · ${it.status.date} · ${it.status.text}`, it.detail].filter(Boolean).join("\n");
     return [
-      it.detail && div().id(`dt-${i}`).text_size(12).text_color(t.muted).cursor_pointer()
+      sum.text && div().id(`dt-${i}`).text_size(12).text_color(t.muted).cursor_pointer()
         .when(!f.expanded, (el) => el.truncate()).tooltip(f.expanded ? this.ui.collapse : this.ui.expand)
         .on_click((_e, cx) => this.toggleOpen(cx, f.key))
-        .child(f.expanded ? it.detail : it.detail.replace(/\n/g, " ")),
+        .child(f.expanded ? full : sum.text),
       // 给 agent 的 prompt：左边一条竖线和详情区分开。派发时发的就是它。
       f.expanded && it.prompt && div().id(`pr-${i}`).ml(2).pl(8).border_l_2().border_color(t.border)
         .text_size(12).text_color(t.muted).child(it.prompt),

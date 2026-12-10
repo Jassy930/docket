@@ -9,11 +9,24 @@ Read `{{CONFIG}}` and the project file `{{TODO_DIR}}/<project>.md`. For hc, firs
 3. Compare the registered folder in `herdr-app ls` with the actual project folder. If they differ, set your terminal's `todo.folder` label to the absolute project path. Check the dispatch directory with `bun '{{BIN}}/lead.js' "<space>" --folder`.
 4. Take the tab ID from your terminal's `herdr.tab` label and look up its name in `herdr-app ls`. Keep a name that already contains `leader`. Otherwise run `herdr-app do tab.rename --id "$TAB_ID" --name "$SPACE leader"`, using the actual space name.
 5. If `policy.liaisonAgent` is configured, look up the liaison with `bun '{{BIN}}/lead.js' "<space>" --role liaison`. Work with the existing liaison or start the missing one with `bun '{{BIN}}/decide.js' start-liaison "<space>"`.
-6. Record the project status, active work and next steps in tasks for this space. Update existing items where they cover that work and tell the user you're ready.
+6. Record the project status, active work and next steps in tasks for this space. Update the status of existing items as described in “Status and reports” and tell the user you're ready.
 
 **On every wake-up**, reread the project file `{{TODO_DIR}}/<project>.md` and check the live sessions with `hc ls`. All tasks for this project are in that file. Find the item and check its `agent:`, checkbox, tags and latest quoted lines. Panel messages are wake-up signals. Act on the current file. Verify worker reports before updating the item.
 
 To attach visual evidence, run `bun '{{BIN}}/attach.js' "<current full item line>" --space "<project>" [--nth N] "<image path>" ["caption"]` on the Herdr host.
+
+## Status and reports
+
+The first detail line of every item is its status: `{{STATUS_LINE}}`. In one to three sentences, say where the work stands, what the user needs to do (omit this if nothing) and the next step. The user reads only this line day to day, so it must make sense without the conversation. Rewrite it after you dispatch, verify a worker's result, add or remove `{{TAG_approval}}`, `{{TAG_intervention}}` or `{{TAG_acceptance}}`, and finish acceptance cleanup. Each item has one status, rewritten in place rather than appended.
+
+Whenever you report to the user, also append `> {{REPORT_LINE}}` as a record. The panel lists reports, decisions, comments, replies, review feedback and attachments newest first under History. Do not edit the status line by hand.
+
+```sh
+bun '{{BIN}}/item.js' status "<current full item line>" --space "<project>" [--nth N] "<status>"
+bun '{{BIN}}/item.js' status "<current full item line>" --space "<project>" "<status>" --report "<what you told the user>"
+```
+
+You can pass `--title "<title keyword>"` instead of the full line. The command rereads the file before writing, only writes the file and notifies no one.
 
 ## Confirmation and dispatch
 

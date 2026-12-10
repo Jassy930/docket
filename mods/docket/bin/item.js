@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 // bun bin/item.js accept|reject|confirm|comment "<整行>" [--nth N] [--space S] [意见或评论]
 // bun bin/item.js accept|reject|confirm|comment --title "<标题关键字>" [--space S] [意见或评论]
+// bun bin/item.js status ("<整行>" [--nth N] 或 --title "<关键字>") [--space S] "<现状>" [--report "<汇报>"]
+//   改写或插入详情第一行的现状，可选追加一条汇报；只写文件，不通知任何会话。
 import { writeItem } from "./actions.js";
 export { checkAction } from "./actions.js";
 import { projectFile, slug, ymd } from "../todo.js";
@@ -8,9 +10,9 @@ import { wakeMessages, ui } from "../i18n.js";
 import { readConfig, loadItems, findItem, moveItem, leaderGuide } from "./config.js";
 import { findOwner, getAgent, sendToAgent } from "./lead.js";
 
-const usage = '用法：bun bin/item.js accept|reject|confirm|comment ("<整行>" [--nth N] 或 --title "<关键字>") [--space S] [意见或评论] | move "<整行>" [--nth N] [--space S] --to <项目>';
+const usage = '用法：bun bin/item.js accept|reject|confirm|comment ("<整行>" [--nth N] 或 --title "<关键字>") [--space S] [意见或评论] | status (…同上) [--space S] "<现状>" [--report "<汇报>"] | move "<整行>" [--nth N] [--space S] --to <项目>';
 
-function readArgs([cmd, ...args]) {
+export function readArgs([cmd, ...args]) {
   const pos = [];
   const opts = {};
   for (let i = 0; i < args.length; i++) {
@@ -18,7 +20,7 @@ function readArgs([cmd, ...args]) {
     if (arg === "--" && i === args.length - 2) {
       pos.push(args[i + 1]);
       break;
-    } else if (["--title", "--space", "--nth", "--to"].includes(arg)) {
+    } else if (["--title", "--space", "--nth", "--to", "--report"].includes(arg)) {
       const value = args[++i];
       if (!value?.trim() || value.startsWith("--")) throw new Error(`${arg} 缺少参数`);
       opts[arg.slice(2)] = value.trim();
@@ -26,16 +28,18 @@ function readArgs([cmd, ...args]) {
       pos.push(arg);
     }
   }
-  if (!["accept", "reject", "confirm", "comment", "move"].includes(cmd)) throw new Error(usage);
-  const { title, space, to } = opts;
+  if (!["accept", "reject", "confirm", "comment", "status", "move"].includes(cmd)) throw new Error(usage);
+  const { title, space, to, report } = opts;
+  if (report && cmd !== "status") throw new Error(usage);
   if (cmd === "move" ? (!to || title) : to) throw new Error(usage);
   const nth = Number(opts.nth ?? 0);
   if (title && opts.nth || !Number.isSafeInteger(nth) || nth < 0) throw new Error(usage);
   const line = title ? null : pos.shift();
   if (!title && !line) throw new Error(usage);
-  const needsNote = cmd === "reject" || cmd === "comment";
+  const needsNote = cmd === "reject" || cmd === "comment" || cmd === "status";
   if (pos.length !== (needsNote ? 1 : 0) || needsNote && !pos[0].trim()) throw new Error(usage);
-  return { cmd, line, nth, title, space, to, note: pos[0]?.trim().replace(/\s*\n\s*/g, " ") };
+  const note = pos[0]?.trim().replace(/\s*\n\s*/g, " ");
+  return { cmd, line, nth, title, space, to, note: cmd === "status" ? { status: note, report: report?.replace(/\s*\n\s*/g, " ") } : note };
 }
 
 export function selectItem(items, { line, nth = 0, title, space }, lang = "zh") {
@@ -104,6 +108,7 @@ if (import.meta.main) {
     }
     const { it, date } = await writeItem(config, selected, args.cmd, args.note, ymd(new Date()));
     console.log(`「${it.title}」已写入 ${it.file}`);
+    if (args.cmd === "status") process.exit(0);
     console.log(await notify(args.cmd, it, args.note, date, config));
   } catch (err) {
     console.error(`item: ${err.message}`);

@@ -30,5 +30,5 @@ export type Project = z.infer<typeof project>;
 export const projectProgress = defineRpc({
   name: "project-progress",
   input: z.object({}),
-  output: z.object({ projects: z.array(project), items: z.array(progressItem), initialKey: z.string().nullable() }),
+  output: z.object({ dir: z.string(), projects: z.array(project), items: z.array(progressItem), initialKey: z.string().nullable() }),
 });
