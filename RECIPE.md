@@ -28,7 +28,7 @@ The setup helper renders templates for the user's language, task path and mod ve
 
 ## Watch out
 
-`herdr-app check` exercises the initial views with sample data. In a live sidebar, populate the agent cache on load and refresh the target machine when opening the dispatch menu. The installer must preserve existing mod names and skill links. On a name clash, change the copied folder, `MOD_NAME` and both palette targets together. Keep cli helpers in the installed mod directory.
+`herdr-app check` exercises the initial views with sample data. In a live sidebar, populate the agent cache on load and refresh the target machine when opening the dispatch menu. The installer must preserve existing mod names and skill links. On a name clash, change the copied folder, `MOD_NAME` and both palette targets together. Keep cli helpers in the installed mod directory. `watchFolder` rejects when all mods together already watch 64 folders or the folder is missing, so the sidebar retries with backoff instead of stopping, and rereads once a minute even when no change arrives.
 
 On first install, `"place": "right"` adds a sidebar block to the active personal layout. Deleting the mod folder while that block remains leaves a missing-mod error and can trigger “Could not watch the task directory”. On uninstall, back up `layouts/<layout>.json`, remove the root `children` block whose `content.mod` matches the installed name, then remove the mod folder. After reload, `herdr-app status` should show `"errors": []`.
 

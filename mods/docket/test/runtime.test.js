@@ -603,26 +603,33 @@ async function testPanel(host = {}) {
   return panel;
 }
 
-test("目录监听遇空批次仍刷新，连续两次读取失败只提醒一次并能恢复", async () => {
+test("目录监听被拒绝时退避重试、挂住时按分钟兜底重读，读取和监听失败各只提醒一次", async () => {
   const messages = [];
-  let watches = 0;
-  const panel = await testPanel({
-    watchFolder: async () => {
-      if (++watches === 4) throw Error("test watch closed");
-      return [];
+  let watches = 0, cancels = 0, panel;
+  const watchOnce = (promise) => Object.assign(promise, { cancel: () => cancels++ });
+  panel = await testPanel({
+    watchFolder: () => {
+      if (++watches <= 2) return watchOnce(Promise.reject(Error("already watching 64 folders")));
+      if (watches === 3) return watchOnce(new Promise(() => {})); // 宿主监听再也不返回
+      panel.overlay = true; // 第 4 次空批次刷新后结束循环
+      return watchOnce(Promise.resolve([]));
     },
     notify: (notice) => messages.push(notice.title),
   });
   let loads = 0;
+  const sleeps = [];
   panel.config = JSON.parse(cli("config").out).config;
   panel.setLanguage(panel.config.lang);
   panel.load = async () => {
     if (++loads <= 2) throw Error("read failed");
   };
-  await panel.loadAndWatch({ notify() {} }, ["demo.md"]);
+  await panel.loadAndWatch({ notify() {}, sleep: async (ms) => { sleeps.push(ms); } }, ["demo.md"]);
   expect(watches).toBe(4);
-  expect(loads).toBe(4);
+  expect(loads).toBe(5);
+  expect(cancels).toBe(4);
+  expect(sleeps).toEqual([60_000, 2_000, 60_000, 4_000, 60_000, 60_000]);
   expect(messages.filter(title => title.includes("read failed"))).toHaveLength(1);
+  expect(messages.filter(title => title === panel.ui.watchError)).toHaveLength(1);
   expect(panel.ready).toBe(true);
 });
 

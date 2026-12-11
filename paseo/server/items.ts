@@ -1,4 +1,5 @@
 import { readFile, watch } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { extname, join } from "node:path";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
 import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
@@ -77,6 +78,7 @@ export async function readGroups(config: ReturnType<typeof loadConfig>, { projec
 }
 
 export async function watchItems(dir: string, { push, signal }: PluginSubscriptionContext<SubscriptionEvent<typeof itemsChanged>>) {
+  let failures = 0;
   while (!signal.aborted) {
     // 工作区可能一直打开。服务端跨过午夜时也要更新相对日期。
     const next = new Date();
@@ -88,10 +90,13 @@ export async function watchItems(dir: string, { push, signal }: PluginSubscripti
     try {
       await push("changed");
       for await (const { filename } of watch(dir, { signal: cycle.signal })) {
+        failures = 0;
         if (!filename || filename.endsWith(".md")) await push("changed");
       }
-    } catch (error) {
-      if (!cycle.signal.aborted) throw error;
+    } catch {
+      // 客户端订阅出错后不会自动重订，抛出就永久停止刷新；目录暂时不存在等错误改为退避后重开监听。
+      // 每次重开都会推送一次，客户端重读时仍能看到读取错误。
+      if (!cycle.signal.aborted) await sleep(Math.min(60_000, 1000 * 2 ** ++failures), undefined, { signal }).catch(() => {});
     } finally {
       clearTimeout(midnight);
       signal.removeEventListener("abort", stop);
