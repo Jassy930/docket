@@ -14,6 +14,7 @@ import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
 
 const MOD_NAME = "docket";
 const deliveryTimeout = 200_000; // 包含 Alma 恢复、agent 启动和 hc 等待输入框空闲的时间。
+const RESCAN_MS = 60_000; // 目录监听失效时的兜底重读间隔，也是出错重试的退避上限。
 
 const STATUS = { working: "working", blocked: "blocked", done: "finished", idle: "idle", error: "error" };
 
@@ -141,7 +142,7 @@ export default class Todo extends View {
   }
 
   async loadAndWatch(cx, names) {
-    let loadFailed = false;
+    let loadFailed = false, watchFailures = 0;
     for (;;) {
       try {
         await this.load(cx, names);
@@ -160,10 +161,18 @@ export default class Todo extends View {
         }
       }
       if (this.overlay) return;
-      try { await watchFolder(this.config.todoDir); }
-      catch (err) {
-        notify({ title: this.ui.watchError, body: String(err), level: "warning" });
-        return;
+      // 宿主监听会拒绝（全部 mod 合计超过 64 个目录、目录暂时不存在），也可能漏事件；
+      // 所以出错时退避重试，平时每分钟兜底重读一次，不让面板永久停在旧内容上。
+      let watch;
+      try {
+        watch = watchFolder(this.config.todoDir);
+        await Promise.race([watch, cx.sleep(RESCAN_MS)]);
+        watchFailures = 0;
+      } catch (err) {
+        if (!watchFailures++) notify({ title: this.ui.watchError, body: String(err), level: "warning" });
+        await cx.sleep(Math.min(RESCAN_MS, 1000 * 2 ** watchFailures));
+      } finally {
+        watch?.cancel?.(); // 旧版宿主的监听没有 cancel
       }
       names = undefined;
     }

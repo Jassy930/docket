@@ -16,7 +16,7 @@ Claude、Codex 和 Antigravity 的 leader 可用 `docket_dispatch` 派发或续�
 
 **一个项目只由一边调度。** Herdr 和 Paseo 可以读同一个事项目录，但同一个项目的 leader、派发和汇报只放在其中一边。Paseo 里的操作只通知 Paseo 的 leader，不会叫醒 Herdr 的 leader；由 Herdr 调度的项目，请在 Herdr 面板上确认、验收和打回。两边都装时，归档只交给 Herdr。
 
-在 Paseo 的「设置 → 插件 → Docket」中可设置数据目录。留空时沿用宿主上的 Docket 默认目录与环境变量。插件从该目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化，也可手动刷新。装有 Herdr 时，附图沿用 Herdr 的 `data/docket/attachments`，其余情况使用 Docket 数据目录下的 `attachments`。
+在 Paseo 的「设置 → 插件 → Docket」中可设置数据目录。留空时沿用宿主上的 Docket 默认目录与环境变量。插件从该目录的 `config.json` 读取事项目录，监听顶层 Markdown 文件的变化（监听出错时退避后自动重开），也可手动刷新。装有 Herdr 时，附图沿用 Herdr 的 `data/docket/attachments`，其余情况使用 Docket 数据目录下的 `attachments`。
 
 “由 Paseo 负责归档”默认关闭。开启后，Paseo 每天按 Herdr 的规则把符合条件的事项移到 `archive/`。同一个目录只应由一个宿主归档。
 
