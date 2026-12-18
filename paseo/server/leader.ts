@@ -1,10 +1,11 @@
 import { defineAgentTool, type AgentToolResult, type PluginServerContext } from "@getpaseo/plugin/server";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { appointLeader, listProjectKeys } from "../shared/leader";
 import { assignAgent, attachImage, checkDispatch, dispatchTask, findItem, leaderEn, leaderZh, listFiles, loadConfig,
   loadItems, resolveComment, roleValues, ui, writeItem, ymd } from "./generated/core.js";
 import { createHost, reportTool, supportsDocketTools, type Host } from "./host";
+import { serial } from "./actions";
 
 type Config = ReturnType<typeof loadConfig>;
 type Labels = Readonly<Record<string, string>>;
@@ -106,7 +107,7 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
             checkProject(labels, project);
             const current = await config();
             const item = findItem(loadItems(current), line, nth, project, current.lang);
-            const result = await resolveComment(current, item, reply, ymd(new Date()));
+            const result = await serial(join(current.todoDir, item.file), () => resolveComment(current, item, reply, ymd(new Date())));
             return { text: JSON.stringify(result), structuredContent: result };
           } catch (error) { return failure(error); }
         },
@@ -119,7 +120,7 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
             checkProject(labels, project);
             const current = await config();
             const item = findItem(loadItems(current), line, nth, project, current.lang);
-            const { date } = await writeItem(current, item, "status", { status, report }, ymd(new Date()));
+            const { date } = await serial(join(current.todoDir, item.file), () => writeItem(current, item, "status", { status, report }, ymd(new Date())));
             return { text: `已更新「${item.title}」的现状（${date}）${report ? "并追加汇报" : ""}` };
           } catch (error) { return failure(error); }
         },

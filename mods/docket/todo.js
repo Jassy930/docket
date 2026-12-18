@@ -299,23 +299,49 @@ function replaceLine(text, line, nth, f) {
   return lines.join("\n");
 }
 
-// Reopening removes the completion date so the task stays out of the archive.
-export const toggle = (text, line, nth = 0, today = null) =>
-  replaceLine(text, line, nth, (l) => {
-    const done = /\[[xX]\]/.test(l);
-    let flipped = l.replace(/\[([ xX])\]/, done ? "[ ]" : "[x]").replace(DONE, "");
-    if (!done) flipped = withoutFlag(flipped, tags.acceptance);
-    return !done && today ? `${flipped} done:${today}` : flipped;
-  });
+// 只看行首复选框（标题里的 "[x]" 不算）。勾上时去掉验收标签并写完成日期；取消勾选时去掉完成日期，免得被归档。
+function flip(l, today) {
+  const done = ITEM.exec(l)[2] !== " ";
+  let flipped = l.replace(/\[[ xX]\]/, done ? "[ ]" : "[x]").replace(DONE, "");
+  if (!done) flipped = withoutFlag(flipped, tags.acceptance);
+  return !done && today ? `${flipped} done:${today}` : flipped;
+}
+export const toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => flip(l, today));
 
-// 按项目批量验收：只勾 keys（点击时的快照）里仍带验收标签且未完成的事项，子事项照勾，不连带父项。
-// 从下往上改，勾掉一行不会影响上面同样内容的行的 nth。返回新文本和实际勾掉的标题（文件顺序）。
-export function acceptMany(text, file, keys, today) {
-  const want = new Set(keys);
-  const picked = parseFile(file, text).filter((it) => want.has(keyOf(it)) && !it.done && it.flags.includes(tags.acceptance));
-  let out = text;
-  for (const it of [...picked].reverse()) out = toggle(out, it.line, it.nth, today);
-  return { text: out, titles: picked.map((it) => it.title) };
+// 批量验收的快照，在第一次点击时对单个文件的事项取。有 id 按 id 认；没有 id 的记下同父同名的整组原行和它在组里的序号，
+// 确认时整组原样未变才认，同名项被插入、删除或重排都放弃（算进 skipped，提示重新确认）。
+const sameName = (items, x) => items.filter((it) => it.parent === x.parent && it.title === x.title);
+export function acceptSnapshot(items) {
+  return items.filter((it) => !it.done && it.flags.includes(tags.acceptance)).map((it) => {
+    const group = sameName(items, it);
+    return { id: it.id, parent: it.parent, title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) };
+  });
+}
+
+// 按项目批量验收：只勾快照里认得出、仍带验收标签且未完成的事项，子事项照勾，不连带父项。
+// 一次遍历改行，返回新文本、实际勾上的标题（文件顺序）和认不出的快照条数。
+export function acceptMany(text, file, snapshot, today) {
+  const items = parseFile(file, text);
+  const lines = (text ?? "").split("\n");
+  const rows = new Map();
+  let skipped = 0;
+  for (const s of snapshot) {
+    const byId = s.id && items.filter((it) => it.id === s.id);
+    const group = !s.id && sameName(items, s);
+    const it = byId ? (byId.length === 1 ? byId[0] : null)
+      : group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
+    if (!it) { skipped++; continue; }
+    if (it.done || !it.flags.includes(tags.acceptance)) continue;
+    rows.set(locate(lines, it.line, it.nth), it.title); // 先全部定位、后改行，相同整行的 nth 不会错位
+  }
+  const titles = [];
+  for (const [i, title] of [...rows].sort((a, b) => a[0] - b[0])) {
+    const next = flip(lines[i], today);
+    if (ITEM.exec(next)?.[2] === " ") continue;
+    lines[i] = next;
+    titles.push(title);
+  }
+  return { text: titles.length ? lines.join("\n") : text, titles, skipped };
 }
 
 // 在事项自己的详情 / prompt 行末尾（子事项之前）追加一行 prompt："> <note>"。打回意见用它，留在文件和 git 历史里。

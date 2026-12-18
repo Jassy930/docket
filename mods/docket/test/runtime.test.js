@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse } from "../todo.js";
+import { parse, ymd } from "../todo.js";
 import { installedAgents, refreshAgentCache } from "../agents.js";
-import { protocol } from "../i18n.js";
+import { protocol, wakeMessages } from "../i18n.js";
 import manifest from "../mod.json";
 
 const bin = join(import.meta.dir, "../bin");
@@ -817,4 +817,53 @@ test("English CLI events write readable threads and wake the owner in English", 
   expect(sent.map((e) => e.message.split("“")[0])).toEqual([
     "The user confirmed ", "The user commented on ", "The user decided on ", "The user sent back ", "The user accepted ",
   ]);
+});
+
+test("“全部通过”确认态：超时、离开项目页、分组消失或无候选时取消，确认按首击快照执行并只发一条汇总", async () => {
+  const notices = [], sent = [], timers = [];
+  const panel = await testPanel({ notify: (n) => notices.push(n.title) });
+  panel.setLanguage("zh");
+  panel.wake = wakeMessages("zh", "guide");
+  panel.filter = "project";
+  const cx = { notify() {}, timer: { after: (_ms, f) => timers.push(f) } };
+  panel.edit = (_cx, file, f, done) => {
+    const next = f(panel.files.get(file));
+    if (next !== panel.files.get(file)) { panel.files.set(file, next); done?.(cx); }
+  };
+  panel.notifyOwner = (_cx, it, msg) => sent.push([it.group, msg]);
+  const v1 = "- [ ] 回归 #待验收 agent:t1\n- [ ] 补文档 #待验收\n";
+  const arm = (text = v1) => { panel.files = new Map([["demo.md", text]]); panel.acceptAll(cx, "demo.md", "demo"); return panel.bulk; };
+
+  expect(arm().snapshot).toHaveLength(2);
+  timers.at(-1)(cx);
+  expect(panel.bulk).toBe(null);
+
+  const stale = timers.length;
+  arm();
+  panel.filter = "recent";
+  panel.keepBulk();
+  expect(panel.bulk).toBe(null);
+  panel.filter = "project";
+  const fresh = arm();
+  timers[stale](cx); // 旧计时器不清掉新的确认态
+  panel.keepBulk();
+  expect(panel.bulk).toBe(fresh);
+
+  panel.files.set("demo.md", v1.replaceAll(" #待验收", ""));
+  panel.keepBulk();
+  expect(panel.bulk).toBe(null);
+  arm();
+  panel.files.delete("demo.md");
+  panel.keepBulk();
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  const v2 = "- [ ] 回归 #待验收 agent:t2\n" + v1 + "- [ ] 新增 #待验收\n";
+  panel.files.set("demo.md", v2);
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(panel.files.get("demo.md")).toBe(
+    `- [ ] 回归 #待验收 agent:t2\n- [ ] 回归 #待验收 agent:t1\n- [x] 补文档 done:${ymd(new Date())}\n- [ ] 新增 #待验收\n`);
+  expect(sent).toEqual([["demo", panel.wake.acceptMany(["补文档"])]]);
+  expect(notices).toEqual([panel.ui.acceptStale(1)]);
+  expect(panel.bulk).toBe(null);
 });

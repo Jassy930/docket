@@ -121,7 +121,7 @@ function wakeMessages(lang, leaderGuide, commentTool) {
     return {
       confirm: (title) => `${events.confirm}：「${title}」。请重读事项并核对确认标签。${see("确认与派发")}`,
       accept: (title) => `${events.accept}：「${title}」。核对勾选状态，收尾后向用户汇报。${see("验收收尾")}`,
-      acceptMany: (titles) => `${events.accept} ${titles.length} 项：${titles.map((t) => `「${t}」`).join("、")}。请逐条核对勾选状态并收尾，全部处理完后汇总向用户汇报一次。${see("验收收尾")}`,
+      acceptMany: (titles) => `${events.accept} ${titles.length} 项，请逐条核对勾选状态并收尾，全部处理完后汇总向用户汇报一次：${titles.map((t) => `「${t}」`).join("、")}。${see("验收收尾")}`,
       reject: (title, note, reason) => `${events.reject}「${title}」，意见：${note}。${reason}。请重读已保存的意见。${see("打回后续办")}`,
       decision: (title, note) => `${events.decision}「${title}」：${note}。请核对事项中的决定及 #${tags2.intervention} 的状态。${see("用户拍板")}`,
       comment: (title, note, date, bin, nth, project) => `${events.comment}「${title}」：${note}。请处理${promptHeading(lang, "comment", date, "pending")}，${commentTool ? `再调用 ${commentTool} 工具` : `再运行 bun "${bin}/comment.js" done "<事项当前整行>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<一句话回复>"`}。${see("处理评论")}`
@@ -129,7 +129,7 @@ function wakeMessages(lang, leaderGuide, commentTool) {
   return {
     confirm: (title) => `${events.confirm} “${title}” in the panel. Reread the item and check its approval tag. ${see("Confirmation and dispatch")}`,
     accept: (title) => `${events.accept} “${title}”. Verify the checked item and report after wrap-up. ${see("Acceptance and cleanup")}`,
-    acceptMany: (titles) => `${events.accept} ${titles.length} items: ${titles.map((t) => `“${t}”`).join(", ")}. Verify and wrap up each checked item, then send the user one combined report. ${see("Acceptance and cleanup")}`,
+    acceptMany: (titles) => `${events.accept} ${titles.length} ${titles.length === 1 ? "item" : "items"}. Verify and wrap up each checked item, then send the user one combined report: ${titles.map((t) => `“${t}”`).join(", ")}. ${see("Acceptance and cleanup")}`,
     reject: (title, note, reason) => `${events.reject} “${title}” for changes: ${note}. ${reason}. Reread the saved feedback. ${see("Requested changes")}`,
     decision: (title, note) => `${events.decision} “${title}”: ${note}. Check the recorded decision and the #${tags2.intervention} tag. ${see("User decisions")}`,
     comment: (title, note, date, bin, nth, project) => `${events.comment} “${title}”: ${note}. Address the pending comment (${date}), ${commentTool ? `then call the ${commentTool} tool` : `then run bun "${bin}/comment.js" done "<current full item line>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<one-sentence reply>"`}. ${see("Handling comments")}`
@@ -193,6 +193,7 @@ var ui = {
     acceptAll: (n) => `全部通过 ${n}`,
     acceptAllConfirm: (n) => `确认通过 ${n} 项`,
     acceptAllTip: "勾掉本项目所有待验收事项，几秒内再点一次才执行",
+    acceptStale: (n) => `${n} 项在确认前有变动，没有勾选，请重新确认`,
     cancelReturn: "取消打回",
     requestChanges: "打回",
     rejectTip: "写一句意见，发回原会话继续",
@@ -347,6 +348,7 @@ var ui = {
     acceptAll: (n) => `Accept all ${n}`,
     acceptAllConfirm: (n) => `Confirm ${n}`,
     acceptAllTip: "Mark every task awaiting acceptance in this project done. Click again within a few seconds to confirm",
+    acceptStale: (n) => `${n} ${n === 1 ? "task" : "tasks"} changed before you confirmed and stayed unchecked. Confirm again`,
     cancelReturn: "Cancel",
     requestChanges: "Request changes",
     rejectTip: "Send feedback to the original session",
@@ -759,20 +761,49 @@ function replaceLine(text, line, nth, f) {
   return lines.join(`
 `);
 }
-var toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => {
-  const done = /\[[xX]\]/.test(l);
-  let flipped = l.replace(/\[([ xX])\]/, done ? "[ ]" : "[x]").replace(DONE, "");
+function flip(l, today) {
+  const done = ITEM.exec(l)[2] !== " ";
+  let flipped = l.replace(/\[[ xX]\]/, done ? "[ ]" : "[x]").replace(DONE, "");
   if (!done)
     flipped = withoutFlag(flipped, tags.acceptance);
   return !done && today ? `${flipped} done:${today}` : flipped;
-});
-function acceptMany(text, file, keys, today) {
-  const want = new Set(keys);
-  const picked = parseFile(file, text).filter((it) => want.has(keyOf(it)) && !it.done && it.flags.includes(tags.acceptance));
-  let out = text;
-  for (const it of [...picked].reverse())
-    out = toggle(out, it.line, it.nth, today);
-  return { text: out, titles: picked.map((it) => it.title) };
+}
+var toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => flip(l, today));
+var sameName = (items, x) => items.filter((it) => it.parent === x.parent && it.title === x.title);
+function acceptSnapshot(items) {
+  return items.filter((it) => !it.done && it.flags.includes(tags.acceptance)).map((it) => {
+    const group = sameName(items, it);
+    return { id: it.id, parent: it.parent, title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) };
+  });
+}
+function acceptMany(text, file, snapshot, today) {
+  const items = parseFile(file, text);
+  const lines = (text ?? "").split(`
+`);
+  const rows = new Map;
+  let skipped = 0;
+  for (const s of snapshot) {
+    const byId = s.id && items.filter((it2) => it2.id === s.id);
+    const group = !s.id && sameName(items, s);
+    const it = byId ? byId.length === 1 ? byId[0] : null : group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
+    if (!it) {
+      skipped++;
+      continue;
+    }
+    if (it.done || !it.flags.includes(tags.acceptance))
+      continue;
+    rows.set(locate(lines, it.line, it.nth), it.title);
+  }
+  const titles = [];
+  for (const [i, title] of [...rows].sort((a, b) => a[0] - b[0])) {
+    const next = flip(lines[i], today);
+    if (ITEM.exec(next)?.[2] === " ")
+      continue;
+    lines[i] = next;
+    titles.push(title);
+  }
+  return { text: titles.length ? lines.join(`
+`) : text, titles, skipped };
 }
 function addPromptLine(text, line, nth, note) {
   const lines = (text ?? "").split(`
@@ -1256,6 +1287,7 @@ export {
   addPromptLine,
   addComment,
   add,
+  acceptSnapshot,
   acceptMany,
   FLAGS
 };

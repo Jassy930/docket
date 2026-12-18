@@ -5,6 +5,16 @@ import type { acceptProject, actOnItem } from "../shared/items";
 import { reportTool, type createHost } from "./host";
 import { acceptMany, answerDecision, dispatchTask, findItem, loadConfig, parseFile, ui, wakeMessages, writeItem, ymd } from "./generated/core.js";
 
+// 同一事项文件的读、核对、写入在本进程内排队执行，避免面板（全屏列表、工作区面板）和 leader 工具互相覆盖。
+// 通知放在队列外。独立编辑器的修改仍靠写入前重读比对兜底。
+// ponytail: 队列表不清理，条目数以事项文件数为上限。
+const queues = new Map<string, Promise<unknown>>();
+export function serial<T>(path: string, task: () => Promise<T>): Promise<T> {
+  const run = (queues.get(path) ?? Promise.resolve()).catch(() => {}).then(task);
+  queues.set(path, run);
+  return run;
+}
+
 const wake = (config: ReturnType<typeof loadConfig>) =>
   wakeMessages(config.lang, config.lang === "zh" ? "Docket 负责会话说明" : "Docket leader guide", "docket_comment_done");
 
@@ -16,11 +26,13 @@ export async function runAction(config: ReturnType<typeof loadConfig>, host: Ret
   if (!note && (action === "reject" || action === "comment" || action === "decide")) throw new Error("请输入内容");
   let it;
   if (action === "decide") {
-    const items = parseFile(file, await readFile(join(dir, file), "utf8"));
-    it = findItem(items, line, nth, null, config.lang);
-    await answerDecision(config, it, note, date);
+    it = await serial(join(dir, file), async () => {
+      const found = findItem(parseFile(file, await readFile(join(dir, file), "utf8")), line, nth, null, config.lang);
+      await answerDecision(config, found, note, date);
+      return found;
+    });
   } else {
-    ({ it } = await writeItem(config, { file, line, nth }, action, note, date));
+    ({ it } = await serial(join(dir, file), () => writeItem(config, { file, line, nth }, action, note, date)));
   }
 
   if (action === "toggle") return { written: true, notification: { reason: "勾选无需通知" } };
@@ -57,26 +69,27 @@ export async function runAction(config: ReturnType<typeof loadConfig>, host: Ret
 
 // 一次改写项目文件，只勾快照里仍待验收的事项，再给项目负责会话发一条汇总消息。
 export async function acceptItems(config: ReturnType<typeof loadConfig>, host: ReturnType<typeof createHost>,
-  { dir, file, keys }: RpcInput<typeof acceptProject>, date = ymd(new Date())): Promise<RpcOutput<typeof acceptProject>> {
+  { dir, file, snapshot }: RpcInput<typeof acceptProject>, date = ymd(new Date())): Promise<RpcOutput<typeof acceptProject>> {
   if (dir !== config.todoDir) throw new Error("事项目录已切换，请刷新后再操作");
   const path = join(dir, file);
-  let titles: string[] = [];
-  for (let i = 0; ; i++) {
-    if (i === 3) throw new Error("事项文件一直在被改，本次没有写入，请稍后重试");
-    const cur = await readFile(path, "utf8");
-    const next = acceptMany(cur, file, keys, date);
-    titles = next.titles;
-    if (!titles.length) return { accepted: [], notification: { reason: "没有仍待验收的事项" } };
-    if (await readFile(path, "utf8") !== cur) continue;
-    await writeFile(path, next.text);
-    break;
-  }
+  const { titles, skipped } = await serial(path, async () => {
+    for (let i = 0; i < 3; i++) {
+      const cur = await readFile(path, "utf8");
+      const next = acceptMany(cur, file, snapshot, date);
+      if (!next.titles.length) return next;
+      if (await readFile(path, "utf8") !== cur) continue;
+      await writeFile(path, next.text);
+      return next;
+    }
+    throw new Error("事项文件一直在被改，本次没有写入，请稍后重试");
+  });
+  if (!titles.length) return { accepted: [], skipped, notification: { reason: "没有仍待验收的事项" } };
   try {
     const to = await host.owner(file.slice(0, -3));
     if (!to) throw new Error("未找到项目负责人或总负责人");
     await host.send(to, wake(config).acceptMany(titles));
-    return { accepted: titles, notification: { to, role: "owner" } };
+    return { accepted: titles, skipped, notification: { to, role: "owner" } };
   } catch (error) {
-    return { accepted: titles, notification: { reason: error instanceof Error ? error.message : String(error) } };
+    return { accepted: titles, skipped, notification: { reason: error instanceof Error ? error.message : String(error) } };
   }
 }
