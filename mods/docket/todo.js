@@ -308,6 +308,16 @@ export const toggle = (text, line, nth = 0, today = null) =>
     return !done && today ? `${flipped} done:${today}` : flipped;
   });
 
+// 按项目批量验收：只勾 keys（点击时的快照）里仍带验收标签且未完成的事项，子事项照勾，不连带父项。
+// 从下往上改，勾掉一行不会影响上面同样内容的行的 nth。返回新文本和实际勾掉的标题（文件顺序）。
+export function acceptMany(text, file, keys, today) {
+  const want = new Set(keys);
+  const picked = parseFile(file, text).filter((it) => want.has(keyOf(it)) && !it.done && it.flags.includes(tags.acceptance));
+  let out = text;
+  for (const it of [...picked].reverse()) out = toggle(out, it.line, it.nth, today);
+  return { text: out, titles: picked.map((it) => it.title) };
+}
+
 // 在事项自己的详情 / prompt 行末尾（子事项之前）追加一行 prompt："> <note>"。打回意见用它，留在文件和 git 历史里。
 export function addPromptLine(text, line, nth, note) {
   const lines = (text ?? "").split("\n");

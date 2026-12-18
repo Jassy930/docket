@@ -18,7 +18,7 @@ When a `[docket 汇报 from …]` message arrives, verify the sender, outcome an
 
 ## Acceptance and cleanup
 
-On acceptance, verify the checkbox and done: date, check which dependencies have cleared, and report the result to the user.
+On acceptance, verify the checkbox and done: date, check which dependencies have cleared, and report the result to the user. If one notice lists several titles (the user accepted a whole project), verify and wrap up each, then send one combined report.
 
 ## Requested changes
 

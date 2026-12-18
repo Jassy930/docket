@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { selectItem, checkAction } from "../bin/item.js";
-import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent } from "../todo.js";
+import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent, acceptMany } from "../todo.js";
 
 const doc = "# 待办\n- [ ] 甲 @2030-11-26\n\n  - [x] 乙\n备注\n";
 
@@ -306,4 +306,39 @@ test("从清单定位进展事项，保留全部项目、切换冲突筛选，�
   expect(projectJump(items, key, "B").projectPick).toBe("A");
   expect(projectJump(items, keyOf(items[2]), "A").projectPick).toBeNull();
   expect(projectJump(items, "已移走", "B")).toBeNull();
+});
+
+test("按项目批量验收只勾快照里仍待验收的事项，子事项照勾、不连带父项", () => {
+  const text = [
+    "- [ ] 父项",
+    "  > 说明",
+    "  - [ ] 子项 #待验收 agent:t1",
+    "  - [ ] 重复 #待验收",
+    "  - [ ] 重复 #待验收",
+    "- [ ] 父项带标签 #待验收",
+    "  - [ ] 子项不带",
+    "- [ ] 已失去标签",
+    "- [x] 已完成 #待验收 done:2030-01-01",
+    "- [ ] 快照后新增 #待验收",
+  ].join("\n");
+  const items = parseFile("示例.md", text);
+  const snapshot = items.filter((it) => it.title !== "快照后新增").map(keyOf).concat("示例|父项|已删除");
+  const { text: out, titles } = acceptMany(text, "示例.md", snapshot, "2030-02-03");
+  expect(titles).toEqual(["子项", "重复", "重复", "父项带标签"]);
+  expect(out).toBe([
+    "- [ ] 父项",
+    "  > 说明",
+    "  - [x] 子项 agent:t1 done:2030-02-03",
+    "  - [x] 重复 done:2030-02-03",
+    "  - [x] 重复 done:2030-02-03",
+    "- [x] 父项带标签 done:2030-02-03",
+    "  - [ ] 子项不带",
+    "- [ ] 已失去标签",
+    "- [x] 已完成 #待验收 done:2030-01-01",
+    "- [ ] 快照后新增 #待验收",
+  ].join("\n"));
+  // 只取了第二条重复行的 key：从下往上改，nth 不会错位。
+  const second = acceptMany(text, "示例.md", [keyOf(items[3])], "2030-02-03");
+  expect(second.text.split("\n").slice(3, 5)).toEqual(["  - [ ] 重复 #待验收", "  - [x] 重复 done:2030-02-03"]);
+  expect(acceptMany(text, "示例.md", [], "2030-02-03")).toEqual({ text, titles: [] });
 });

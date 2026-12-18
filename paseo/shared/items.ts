@@ -58,6 +58,11 @@ export const itemsChanged = defineSubscription({
   event: z.literal("changed"),
 });
 
+const notification = z.union([
+  z.object({ to: z.string(), role: z.enum(["owner", "original"]) }),
+  z.object({ reason: z.string() }),
+]);
+
 export const actOnItem = defineRpc({
   name: "act-on-item",
   input: z.object({
@@ -70,11 +75,18 @@ export const actOnItem = defineRpc({
   }),
   output: z.object({
     written: z.literal(true),
-    notification: z.union([
-      z.object({ to: z.string(), role: z.enum(["owner", "original"]) }),
-      z.object({ reason: z.string() }),
-    ]),
+    notification,
   }),
 });
 
 export type ActionInput = RpcInput<typeof actOnItem>;
+
+// 按项目批量验收：keys 是第一次点击时带验收标签的事项快照。
+export const acceptProject = defineRpc({
+  name: "accept-project",
+  input: z.object({ dir: z.string(), file: itemFile, keys: z.array(z.string()) }),
+  output: z.object({
+    accepted: z.array(z.string()),
+    notification,
+  }),
+});

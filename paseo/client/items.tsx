@@ -1,9 +1,9 @@
 import { type PluginHostProps, type PluginWorkspacePanelProps, useRpc, useSettings, useSubscription, useWorkspace } from "@getpaseo/plugin/client";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { dataSettings, listPreferences } from "../shared/settings";
-import { actOnItem, type ActionInput, itemsChanged, listItems } from "../shared/items";
+import { acceptProject, actOnItem, type ActionInput, itemsChanged, listItems } from "../shared/items";
 import { ItemRow } from "./item-row";
 
 type Filter = "pending" | "recent" | "project";
@@ -37,8 +37,21 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
     mutationFn: ({ input }: { title: string; input: ActionInput }) => run(input),
     onSettled: () => query.refetch(),
   });
+  const acceptAll = useRpc(acceptProject);
+  const bulk = useMutation({
+    mutationFn: (input: { dir: string; file: string; keys: string[] }) => acceptAll(input),
+    onSettled: () => query.refetch(),
+  });
+  // “全部通过”第一次点只记下当时带验收标签的事项并进入确认态，几秒内再点才执行；移开或超时复原。
+  const [armed, setArmed] = useState<{ file: string; keys: string[] } | null>(null);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(null), 4000);
+    return () => clearTimeout(timer);
+  }, [armed]);
   const data = query.data;
   const receipt = mutation.data?.notification;
+  const bulkReceipt = bulk.data;
   const counts = { pending: data?.views.pending.length, recent: data?.views.recent.length, project: data?.items.length };
   const expanded = preferences.status === "ready" ? preferences.values.expandedProjects : [];
   function toggleDone(key: string) {
@@ -75,6 +88,12 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
             : `未通知（${receipt.reason}）`}</Text>
         </View>}
         {mutation.isError && <Text selectable style={{ color: colors.statusDanger }}>{mutation.error.message}</Text>}
+        {bulkReceipt && <View accessibilityLiveRegion="polite">
+          <Text selectable style={{ color: colors.statusSuccess }}>已通过 {bulkReceipt.accepted.length} 项 · {bulk.variables?.file}</Text>
+          <Text selectable style={{ color: muted }}>{"to" in bulkReceipt.notification
+            ? `已通知负责人 · ${bulkReceipt.notification.to}` : `未通知（${bulkReceipt.notification.reason}）`}</Text>
+        </View>}
+        {bulk.isError && <Text selectable style={{ color: colors.statusDanger }}>{bulk.error.message}</Text>}
         <View style={controls}>
           {data && (Object.keys(data.tabs) as Filter[]).map(name => (
             <Pressable key={name} accessibilityRole="button" accessibilityState={{ selected: name === filter }}
@@ -92,10 +111,23 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
           : data.views.project.map(({ file, open, done }) => {
             const key = data.dir + "/" + file;
             const showDone = expanded.includes(key);
+            const review = open.filter(i => data.items[i].flags.includes("待验收")).map(i => data.items[i].key);
+            const mine = armed?.file === file ? armed : null;
             return <View key={key}>
               <View style={{ ...controls, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 4 }}>
                 <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: "600" }}>{file}</Text>
                 <Text style={{ color: muted }}>{open.length} 条未完成</Text>
+                {(review.length > 0 || mine) && <Pressable accessibilityRole="button" disabled={bulk.isPending || mutation.isPending}
+                  onHoverOut={() => mine && setArmed(null)}
+                  onPress={() => {
+                    if (!mine) return setArmed({ file, keys: review });
+                    setArmed(null);
+                    bulk.mutate({ dir: data.dir, file, keys: mine.keys });
+                  }}
+                  style={{ ...button, backgroundColor: mine ? colors.statusSuccess : colors.surface2 }}>
+                  <Text style={{ color: mine ? colors.accentForeground : colors.statusSuccess }}>
+                    {mine ? `确认通过 ${mine.keys.length} 项` : `全部通过 ${review.length}`}</Text>
+                </Pressable>}
               </View>
               {open.map(row)}
               {done.length > 0 && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showDone }}
