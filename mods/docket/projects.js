@@ -154,6 +154,8 @@ function projectList(v, t, k, idx, m, sel) {
     for (let c = i + 1; c < m.all.length && m.all[c].indent > m.all[i].indent; c++) if (!m.all[c].done) kids.push(c);
     return [i, ...kids];
   });
+  // 已完成父项下仍在等验收的子项也列出来，左表能看到“全部通过”会勾的每一条。
+  for (const i of idx) if (!m.all[i].done && m.all[i].flags.includes(tags.acceptance) && !rows.includes(i)) rows.push(i);
   if (idx.includes(sel) && !rows.includes(sel)) rows.push(sel);
   const review = idx.filter((i) => !m.all[i].done && m.all[i].flags.includes(tags.acceptance)).length;
   const header = h_flex().mt(12).px(8).pb(4).gap(8).items_center()

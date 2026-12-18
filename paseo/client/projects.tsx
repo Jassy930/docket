@@ -79,9 +79,9 @@ export function ProjectsScreen({ host, params, layout: { compact }, theme: { col
   const picked = projects.find(p => p.file === projectFile);
   const visible = picked ? [picked] : projects;
   const select = (item: ProgressItem) => { setReveal(undefined); setSelection(item.key); setDetailOpen(true); };
-  // 详情页单独占满屏时（窄屏）左表不显示，按钮也不在。
-  const acceptAll = useAcceptAll({ host: host.id, revision, dir: data?.dir, shown: compact && detailOpen ? [] : visible,
-    colors, busy: mutation.isPending, refetch: () => void query.refetch() });
+  // 详情页单独占满屏时（窄屏）或读取失败时左表不显示，按钮也不在。
+  const acceptAll = useAcceptAll({ host: host.id, revision, dir: data?.dir, shown: query.isError || (compact && detailOpen) ? [] : visible,
+    colors, busy: mutation.isPending, refetch: () => query.refetch() });
   const muted = { color: colors.foregroundMuted };
   const cards = projects.map(project => <ProjectCard key={project.file} project={project} selected={project === picked}
     colors={colors} onPress={() => setProject(project === picked ? null : project.file)} />);

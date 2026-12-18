@@ -499,8 +499,8 @@ export default class Todo extends View {
   }
 
   renderPanel(t) {
-    this.keepBulk();
     const all = this.items();
+    if (this.bulk) this.keepBulk(this.filter === "project" ? acceptFiles(all) : new Set());
     const open = all.filter((it) => !it.done).length;
     const views = itemViews(all, this.today, addr => this.ages.get(addr)?.ms ?? 0);
     const counts = { pending: views.pending.length, recent: views.recent.length, project: all.length };

@@ -54,6 +54,8 @@ export function buildProjects({ groups, today, lang }: Awaited<ReturnType<typeof
     const priority = (i: number) => needsAttention(shown[i], items[i].flags) ? 0 : rank[shown[i]];
     const rows = roots.filter(i => !items[i].done).sort((a, b) => priority(a) - priority(b))
       .flatMap(i => [i, ...items[i].children.filter(k => !items[k].done)]);
+    // 已完成父项下的未完成待验收子项也列出来，左表能看到“全部通过”会勾的每一条。
+    rows.push(...indices.filter(i => !items[i].done && items[i].flags.includes("待验收") && !rows.includes(i)));
     return { file, name: parsed[0]?.group ?? "收件箱", total: parsed.length, done, open: parsed.length - done,
       segments, rows, doneRoots: roots.filter(i => items[i].done).length, accept: acceptSnapshot(parsed) };
   }).filter(project => project.total > 0);

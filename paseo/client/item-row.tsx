@@ -63,7 +63,7 @@ export function ItemRow({ item, colors, file, dir, grouped, compact, busy, submi
             : <AgentBadge id={item.agent} colors={colors} />)}
           {!grouped && <Badge label={file} color={muted} colors={colors} />}
         </View>
-        <ItemActions {...{ item, target, colors, compact, busy, submit }} />
+        <ItemActions {...{ item, target, scope, colors, compact, busy, submit }} />
         {!!preview && <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
           accessibilityLabel={`${expanded ? "收起" : "展开"}「${item.title}」的详情`}
           onPress={() => setDetails(expanded ? "closed" : "open")}>

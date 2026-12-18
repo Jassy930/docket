@@ -9,12 +9,13 @@ type Shown = { file: string; accept: AcceptSnapshot }[];
 
 // “全部通过 N → 确认通过 N 项”，事项页的项目分组和项目进展页共用：首击记下快照进入确认态，几秒内再点才执行；
 // 移开、超时或 keepArmed 不成立（离开该视图、换目录或设置、项目被筛掉或消失、已无候选）时复原。
-// shown 是当前视图里显示着按钮的项目，视图不显示按钮时传 []。
+// shown 是当前视图里显示着按钮的项目，视图不显示按钮或读取失败时传 []。
+// refetch 要返回刷新的 Promise：批量写完后到列表重读完成前 pending 保持为真，单项操作不会拿旧序号写入。
 export function useAcceptAll({ host, revision, dir, shown, colors, busy, refetch }: {
-  host: string; revision?: string; dir?: string; shown: Shown; colors: PluginTheme["colors"]; busy: boolean; refetch: () => void;
+  host: string; revision?: string; dir?: string; shown: Shown; colors: PluginTheme["colors"]; busy: boolean; refetch: () => Promise<unknown>;
 }) {
   const accept = useRpc(acceptProject);
-  const bulk = useMutation({ mutationFn: ({ dir, file, snapshot }: Armed) => accept({ dir, file, snapshot }), onSettled: () => refetch() });
+  const bulk = useMutation({ mutationFn: ({ dir, file, snapshot }: Armed) => accept({ dir, file, snapshot }), onSettled: refetch });
   const [armed, setArmed] = useState<Armed | null>(null);
   useEffect(() => {
     if (!armed) return;

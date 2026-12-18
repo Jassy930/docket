@@ -39,8 +39,8 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
     onSettled: () => query.refetch(),
   });
   const data = query.data;
-  const acceptAll = useAcceptAll({ host: host.id, revision, dir: data?.dir, shown: filter === "project" ? data?.views.project ?? [] : [],
-    colors, busy: mutation.isPending, refetch: () => void query.refetch() });
+  const acceptAll = useAcceptAll({ host: host.id, revision, dir: data?.dir, shown: filter === "project" && !query.isError ? data?.views.project ?? [] : [],
+    colors, busy: mutation.isPending, refetch: () => query.refetch() });
   const busy = mutation.isPending || acceptAll.pending;
   const receipt = mutation.data?.notification;
   const counts = { pending: data?.views.pending.length, recent: data?.views.recent.length, project: data?.items.length };

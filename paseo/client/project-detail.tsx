@@ -51,7 +51,7 @@ export function ProjectDetail({ item, items, colors, select, scope, dir, compact
   const target: ItemTarget = { dir, file: item.file, line: item.line, nth: item.nth };
   const quoted = { borderLeftWidth: 2, borderColor: colors.accent, paddingLeft: 8 };
   if (item.agent) metadata.push("agent:" + item.agent);
-  const { actions, button, comment, editor } = useItemActions({ item, target, colors, compact, busy, submit, large: true });
+  const { actions, button, comment, editor } = useItemActions({ item, target, scope, colors, compact, busy, submit, large: true });
   return <View style={{ gap: 15 }}>
     <View style={{ gap: 5 }}>
       <Text style={muted}>{[item.project, item.parent].filter(Boolean).join(" / ")}</Text>
