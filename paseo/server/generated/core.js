@@ -121,6 +121,7 @@ function wakeMessages(lang, leaderGuide, commentTool) {
     return {
       confirm: (title) => `${events.confirm}：「${title}」。请重读事项并核对确认标签。${see("确认与派发")}`,
       accept: (title) => `${events.accept}：「${title}」。核对勾选状态，收尾后向用户汇报。${see("验收收尾")}`,
+      acceptMany: (titles) => `${events.accept} ${titles.length} 项，请逐条核对勾选状态并收尾，全部处理完后汇总向用户汇报一次：${titles.map((t) => `「${t}」`).join("、")}。${see("验收收尾")}`,
       reject: (title, note, reason) => `${events.reject}「${title}」，意见：${note}。${reason}。请重读已保存的意见。${see("打回后续办")}`,
       decision: (title, note) => `${events.decision}「${title}」：${note}。请核对事项中的决定及 #${tags2.intervention} 的状态。${see("用户拍板")}`,
       comment: (title, note, date, bin, nth, project) => `${events.comment}「${title}」：${note}。请处理${promptHeading(lang, "comment", date, "pending")}，${commentTool ? `再调用 ${commentTool} 工具` : `再运行 bun "${bin}/comment.js" done "<事项当前整行>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<一句话回复>"`}。${see("处理评论")}`
@@ -128,6 +129,7 @@ function wakeMessages(lang, leaderGuide, commentTool) {
   return {
     confirm: (title) => `${events.confirm} “${title}” in the panel. Reread the item and check its approval tag. ${see("Confirmation and dispatch")}`,
     accept: (title) => `${events.accept} “${title}”. Verify the checked item and report after wrap-up. ${see("Acceptance and cleanup")}`,
+    acceptMany: (titles) => `${events.accept} ${titles.length} ${titles.length === 1 ? "item" : "items"}. Verify and wrap up each checked item, then send the user one combined report: ${titles.map((t) => `“${t}”`).join(", ")}. ${see("Acceptance and cleanup")}`,
     reject: (title, note, reason) => `${events.reject} “${title}” for changes: ${note}. ${reason}. Reread the saved feedback. ${see("Requested changes")}`,
     decision: (title, note) => `${events.decision} “${title}”: ${note}. Check the recorded decision and the #${tags2.intervention} tag. ${see("User decisions")}`,
     comment: (title, note, date, bin, nth, project) => `${events.comment} “${title}”: ${note}. Address the pending comment (${date}), ${commentTool ? `then call the ${commentTool} tool` : `then run bun "${bin}/comment.js" done "<current full item line>" --space '${project.replaceAll("'", "'\\''")}'${nth ? ` --nth ${nth}` : ""} "<one-sentence reply>"`}. ${see("Handling comments")}`
@@ -188,6 +190,10 @@ var ui = {
     commentPendingTip: "评论还没被 agent 处理",
     accept: "通过",
     acceptTip: "勾掉，并请负责会话收尾",
+    acceptAll: (n) => `全部通过 ${n}`,
+    acceptAllConfirm: (n) => `确认通过 ${n} 项`,
+    acceptAllTip: "勾掉本项目所有待验收事项，几秒内再点一次才执行",
+    acceptStale: (n) => `${n} 项在确认前有变动，没有勾选，请重新确认`,
     cancelReturn: "取消打回",
     requestChanges: "打回",
     rejectTip: "写一句意见，发回原会话继续",
@@ -339,6 +345,10 @@ var ui = {
     commentPendingTip: "The agent has outstanding comments",
     accept: "Accept",
     acceptTip: "Mark done and ask the owner to wrap up",
+    acceptAll: (n) => `Accept all ${n}`,
+    acceptAllConfirm: (n) => `Confirm ${n}`,
+    acceptAllTip: "Mark every task awaiting acceptance in this project done. Click again within a few seconds to confirm",
+    acceptStale: (n) => `${n} ${n === 1 ? "task" : "tasks"} changed before you confirmed and stayed unchecked. Confirm again`,
     cancelReturn: "Cancel",
     requestChanges: "Request changes",
     rejectTip: "Send feedback to the original session",
@@ -751,13 +761,71 @@ function replaceLine(text, line, nth, f) {
   return lines.join(`
 `);
 }
-var toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => {
-  const done = /\[[xX]\]/.test(l);
-  let flipped = l.replace(/\[([ xX])\]/, done ? "[ ]" : "[x]").replace(DONE, "");
+function flip(l, today) {
+  const done = ITEM.exec(l)[2] !== " ";
+  let flipped = l.replace(/\[[ xX]\]/, done ? "[ ]" : "[x]").replace(DONE, "");
   if (!done)
     flipped = withoutFlag(flipped, tags.acceptance);
   return !done && today ? `${flipped} done:${today}` : flipped;
-});
+}
+var toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => flip(l, today));
+function owners(items) {
+  const stack = [], paths = [];
+  const own = items.map((it) => {
+    while (stack.length && stack.at(-1).it.indent >= it.indent)
+      stack.pop();
+    const owner = stack.at(-1)?.path ?? "";
+    const path = it.id ? `id:${it.id}` : `${owner}
+${it.line}`;
+    stack.push({ it, path });
+    paths.push(path);
+    return owner;
+  });
+  const blocks = new Map;
+  for (const path of paths)
+    blocks.set(path, (blocks.get(path) ?? 0) + 1);
+  return own.map((owner) => owner && blocks.get(owner) > 1 ? null : owner);
+}
+var groupOf = (items, own, owner, title) => items.filter((it, i) => own[i] === owner && it.title === title);
+function acceptSnapshot(items) {
+  const own = owners(items);
+  return items.flatMap((it, i) => {
+    if (it.done || !it.flags.includes(tags.acceptance))
+      return [];
+    const group = groupOf(items, own, own[i], it.title);
+    return [{ id: it.id, owner: own[i], title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) }];
+  });
+}
+function acceptMany(text, file, snapshot, today) {
+  const items = parseFile(file, text);
+  const own = owners(items);
+  const lines = (text ?? "").split(`
+`);
+  const rows = new Map;
+  let skipped = 0;
+  for (const s of snapshot) {
+    const byId = s.id && items.filter((it2) => it2.id === s.id);
+    const group = !s.id && s.owner !== null && groupOf(items, own, s.owner, s.title);
+    const it = byId ? byId.length === 1 ? byId[0] : null : group && group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
+    if (!it) {
+      skipped++;
+      continue;
+    }
+    if (it.done || !it.flags.includes(tags.acceptance))
+      continue;
+    rows.set(locate(lines, it.line, it.nth), it.title);
+  }
+  const titles = [];
+  for (const [i, title] of [...rows].sort((a, b) => a[0] - b[0])) {
+    const next = flip(lines[i], today);
+    if (ITEM.exec(next)?.[2] === " ")
+      continue;
+    lines[i] = next;
+    titles.push(title);
+  }
+  return { text: titles.length ? lines.join(`
+`) : text, titles, skipped };
+}
 function addPromptLine(text, line, nth, note) {
   const lines = (text ?? "").split(`
 `);
@@ -1169,9 +1237,9 @@ async function attachImage(config, selected, file, caption, source) {
   return path;
 }
 // roles/zh/leader.md
-var leader_default = "# Docket 负责会话说明\n\n你负责 {{PROJECT}}。收到通知后重读 `{{TODO_DIR}}/<项目>.md`，用 Paseo 的 `list_agents`、`get_agent_status` 核对执行会话。只处理当前项目；中枢派发时须指定已有 leader 的项目。\n\n## 现状与汇报\n\n每条事项详情的第一行是现状：`{{STATUS_LINE}}`。用一到三句写清做到哪一步、等用户做什么（没有就不写）、下一步。用户平时只看这一行，它要能脱离对话看懂。派发、核实执行结果、加或去 `{{TAG_approval}}`、`{{TAG_intervention}}`、`{{TAG_acceptance}}`、验收收尾之后，都要改写现状。每条事项只有一条现状，原地改写，不追加。\n\n每次向用户汇报时，同时追加一条 `> {{REPORT_LINE}}` 作为过程记录。面板把汇报、决定、评论、回复、验收意见和附图按时间倒序放在“详细过程”里。不要手改现状行。\n\n改写现状时调用 `docket_status`，传项目、当前整行、nth 和 status；向用户汇报时再传 report。\n\n## 确认与派发\n\n事项标题行用 `- [ ] 标题`，下一行缩进写详情，缩进的引用行写给执行者的指令。子项多缩进两个空格，期限用 `@YYYY-MM-DD`，前置事项用全局唯一的 `id:`，依赖用 `dep:`。需要用户同意的工作先标 `{{TAG_approval}}`，等用户在面板确认。确认后重读当前整行，依赖完成再调用 `docket_dispatch`，传项目键、整行（含缩进）和可选的 provider。同文件完全相同的行用从零起算的 nth 区分。续推原执行者用 to 指定其 Paseo ID。工具会写入 agent: 并给执行者汇报方式。\n\n收到 `[docket 汇报 from …]` 时，核对来源、成果和证据。达到验收条件后写下结论，给事项加 `{{TAG_acceptance}}`，由用户在面板验收。\n\n## 验收收尾\n\n收到验收通知后核对事项已勾选并带有 done: 日期，检查已解锁的依赖，把结果告诉用户。\n\n## 打回后续办\n\n重读事项中的 `> {{FEEDBACK_LINE}}`。面板优先把原任务和意见发回原执行会话。收到改派通知时核实原会话状态，再续推或重新派发。\n\n## 用户拍板\n\n需要用户决定时，加 `{{TAG_intervention}}`，在引用行写明问题。用户在面板拍板后，重读 `> {{DECISION_LINE}}`，按记录的决定推进。\n\n## 处理评论\n\n重读待处理的 `> {{COMMENT_LINE}}`，处理后调用 `docket_comment_done`，传项目、当前整行、nth 和一句话回复。同一事项的待处理评论会一起标为已处理。\n";
+var leader_default = "# Docket 负责会话说明\n\n你负责 {{PROJECT}}。收到通知后重读 `{{TODO_DIR}}/<项目>.md`，用 Paseo 的 `list_agents`、`get_agent_status` 核对执行会话。只处理当前项目；中枢派发时须指定已有 leader 的项目。\n\n## 现状与汇报\n\n每条事项详情的第一行是现状：`{{STATUS_LINE}}`。用一到三句写清做到哪一步、等用户做什么（没有就不写）、下一步。用户平时只看这一行，它要能脱离对话看懂。派发、核实执行结果、加或去 `{{TAG_approval}}`、`{{TAG_intervention}}`、`{{TAG_acceptance}}`、验收收尾之后，都要改写现状。每条事项只有一条现状，原地改写，不追加。\n\n每次向用户汇报时，同时追加一条 `> {{REPORT_LINE}}` 作为过程记录。面板把汇报、决定、评论、回复、验收意见和附图按时间倒序放在“详细过程”里。不要手改现状行。\n\n改写现状时调用 `docket_status`，传项目、当前整行、nth 和 status；向用户汇报时再传 report。\n\n## 确认与派发\n\n事项标题行用 `- [ ] 标题`，下一行缩进写详情，缩进的引用行写给执行者的指令。子项多缩进两个空格，期限用 `@YYYY-MM-DD`，前置事项用全局唯一的 `id:`，依赖用 `dep:`。需要用户同意的工作先标 `{{TAG_approval}}`，等用户在面板确认。确认后重读当前整行，依赖完成再调用 `docket_dispatch`，传项目键、整行（含缩进）和可选的 provider。同文件完全相同的行用从零起算的 nth 区分。续推原执行者用 to 指定其 Paseo ID。工具会写入 agent: 并给执行者汇报方式。\n\n收到 `[docket 汇报 from …]` 时，核对来源、成果和证据。达到验收条件后写下结论，给事项加 `{{TAG_acceptance}}`，由用户在面板验收。\n\n## 验收收尾\n\n收到验收通知后核对事项已勾选并带有 done: 日期，检查已解锁的依赖，把结果告诉用户。一条通知列出多个标题时（用户按项目全部通过），逐条核对收尾，最后合并成一次汇报。\n\n## 打回后续办\n\n重读事项中的 `> {{FEEDBACK_LINE}}`。面板优先把原任务和意见发回原执行会话。收到改派通知时核实原会话状态，再续推或重新派发。\n\n## 用户拍板\n\n需要用户决定时，加 `{{TAG_intervention}}`，在引用行写明问题。用户在面板拍板后，重读 `> {{DECISION_LINE}}`，按记录的决定推进。\n\n## 处理评论\n\n重读待处理的 `> {{COMMENT_LINE}}`，处理后调用 `docket_comment_done`，传项目、当前整行、nth 和一句话回复。同一事项的待处理评论会一起标为已处理。\n";
 // roles/en/leader.md
-var leader_default2 = "# Docket leader guide\n\nYou coordinate {{PROJECT}}. On each notification, reread `{{TODO_DIR}}/<project>.md` and check the worker with Paseo's `list_agents` and `get_agent_status`. Work in your assigned project. A hub can dispatch to a project with an appointed leader.\n\n## Status and reports\n\nThe first detail line of every item is its status: `{{STATUS_LINE}}`. In one to three sentences, say where the work stands, what the user needs to do (omit this if nothing) and the next step. The user reads only this line day to day, so it must make sense without the conversation. Rewrite it after you dispatch, verify a worker's result, add or remove `{{TAG_approval}}`, `{{TAG_intervention}}` or `{{TAG_acceptance}}`, and finish acceptance cleanup. Each item has one status, rewritten in place rather than appended.\n\nWhenever you report to the user, also append `> {{REPORT_LINE}}` as a record. The panel lists reports, decisions, comments, replies, review feedback and attachments newest first under History. Do not edit the status line by hand.\n\nTo rewrite the status, call `docket_status` with the project, current full line, nth and status. Add report when you report to the user.\n\n## Confirmation and dispatch\n\nUse `- [ ] Title` for an item, an indented line for details and an indented blockquote for worker instructions. Indent children two more spaces. Use `@YYYY-MM-DD` for a deadline, a globally unique `id:` for a prerequisite and `dep:` for dependencies. Mark work needing approval with `{{TAG_approval}}`. After the user confirms in the panel, reread the exact line. Once dependencies are complete, call `docket_dispatch` with the project key, the entire line including indentation, and an optional provider. Use zero-based nth for identical lines in one file. To continue in an existing session, pass its Paseo ID as to. Dispatch records agent: and tells the worker how to report.\n\nWhen a `[docket 汇报 from …]` message arrives, verify the sender, outcome and evidence. Record the result and add `{{TAG_acceptance}}` when ready for the user to accept in the panel.\n\n## Acceptance and cleanup\n\nOn acceptance, verify the checkbox and done: date, check which dependencies have cleared, and report the result to the user.\n\n## Requested changes\n\nRead the saved `> {{FEEDBACK_LINE}}`. The panel sends the task and feedback to the original worker when available. If you receive a reassignment notice, check the original session before resuming or dispatching again.\n\n## User decisions\n\nAdd `{{TAG_intervention}}` and quote the question when the user needs to decide. After a panel decision, read `> {{DECISION_LINE}}` and follow the recorded answer.\n\n## Handling comments\n\nAddress the pending `> {{COMMENT_LINE}}`, then call `docket_comment_done` with the project, current full line, nth and a one-sentence reply. This resolves all pending comments on the selected item.\n";
+var leader_default2 = "# Docket leader guide\n\nYou coordinate {{PROJECT}}. On each notification, reread `{{TODO_DIR}}/<project>.md` and check the worker with Paseo's `list_agents` and `get_agent_status`. Work in your assigned project. A hub can dispatch to a project with an appointed leader.\n\n## Status and reports\n\nThe first detail line of every item is its status: `{{STATUS_LINE}}`. In one to three sentences, say where the work stands, what the user needs to do (omit this if nothing) and the next step. The user reads only this line day to day, so it must make sense without the conversation. Rewrite it after you dispatch, verify a worker's result, add or remove `{{TAG_approval}}`, `{{TAG_intervention}}` or `{{TAG_acceptance}}`, and finish acceptance cleanup. Each item has one status, rewritten in place rather than appended.\n\nWhenever you report to the user, also append `> {{REPORT_LINE}}` as a record. The panel lists reports, decisions, comments, replies, review feedback and attachments newest first under History. Do not edit the status line by hand.\n\nTo rewrite the status, call `docket_status` with the project, current full line, nth and status. Add report when you report to the user.\n\n## Confirmation and dispatch\n\nUse `- [ ] Title` for an item, an indented line for details and an indented blockquote for worker instructions. Indent children two more spaces. Use `@YYYY-MM-DD` for a deadline, a globally unique `id:` for a prerequisite and `dep:` for dependencies. Mark work needing approval with `{{TAG_approval}}`. After the user confirms in the panel, reread the exact line. Once dependencies are complete, call `docket_dispatch` with the project key, the entire line including indentation, and an optional provider. Use zero-based nth for identical lines in one file. To continue in an existing session, pass its Paseo ID as to. Dispatch records agent: and tells the worker how to report.\n\nWhen a `[docket 汇报 from …]` message arrives, verify the sender, outcome and evidence. Record the result and add `{{TAG_acceptance}}` when ready for the user to accept in the panel.\n\n## Acceptance and cleanup\n\nOn acceptance, verify the checkbox and done: date, check which dependencies have cleared, and report the result to the user. If one notice lists several titles (the user accepted a whole project), verify and wrap up each, then send one combined report.\n\n## Requested changes\n\nRead the saved `> {{FEEDBACK_LINE}}`. The panel sends the task and feedback to the original worker when available. If you receive a reassignment notice, check the original session before resuming or dispatching again.\n\n## User decisions\n\nAdd `{{TAG_intervention}}` and quote the question when the user needs to decide. After a panel decision, read `> {{DECISION_LINE}}` and follow the recorded answer.\n\n## Handling comments\n\nAddress the pending `> {{COMMENT_LINE}}`, then call `docket_comment_done` with the project, current full line, nth and a one-sentence reply. This resolves all pending comments on the selected item.\n";
 export {
   ymd,
   writeItem,
@@ -1240,5 +1308,7 @@ export {
   addPromptLine,
   addComment,
   add,
+  acceptSnapshot,
+  acceptMany,
   FLAGS
 };

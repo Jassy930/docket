@@ -1,10 +1,10 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { readGroups, readItemImage, watchItems } from "./server/items";
-import { actOnItem, itemsChanged, listItems, readImage } from "./shared/items";
+import { acceptProject, actOnItem, itemsChanged, listItems, readImage } from "./shared/items";
 import { dataSettings } from "./shared/settings";
 import { projectProgress } from "./shared/projects";
 import { readProjects } from "./server/projects";
-import { runAction } from "./server/actions";
+import { acceptItems, runAction } from "./server/actions";
 import { createHost } from "./server/host";
 import { expandHome, loadConfig, resolveDataHome } from "./server/generated/core.js";
 import { registerLeader } from "./server/leader";
@@ -29,6 +29,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(itemsChanged, async (_, context) => watchItems((await config()).todoDir, context));
   server.handle(projectProgress, async (_, context) => readProjects(await config(), context));
   server.handle(actOnItem, async (input, { paseo }) => runAction(await config(), createHost(paseo), input));
+  server.handle(acceptProject, async (input, { paseo }) => acceptItems(await config(), createHost(paseo), input));
   let stopped = false;
   let timer: ReturnType<typeof setTimeout>;
   async function tick() {

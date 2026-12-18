@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse } from "../todo.js";
+import { parse, ymd } from "../todo.js";
 import { installedAgents, refreshAgentCache } from "../agents.js";
-import { protocol } from "../i18n.js";
+import { protocol, wakeMessages } from "../i18n.js";
 import manifest from "../mod.json";
 
 const bin = join(import.meta.dir, "../bin");
@@ -817,4 +817,85 @@ test("English CLI events write readable threads and wake the owner in English", 
   expect(sent.map((e) => e.message.split("“")[0])).toEqual([
     "The user confirmed ", "The user commented on ", "The user decided on ", "The user sent back ", "The user accepted ",
   ]);
+});
+
+test("“全部通过”确认态：超时、离开项目页、分组消失或无候选时取消，确认按首击快照执行并只发一条汇总", async () => {
+  const notices = [], sent = [], timers = [];
+  const panel = await testPanel({ notify: (n) => notices.push(n.title) });
+  panel.setLanguage("zh");
+  panel.wake = wakeMessages("zh", "guide");
+  panel.filter = "project";
+  const cx = { notify() {}, timer: { after: (_ms, f) => timers.push(f) } };
+  // 和 Panel.edit 一样：缓存过期时第一轮写入冲突，按磁盘上的新内容重算一次。
+  let disk = null;
+  panel.edit = (_cx, file, f, done, unchanged) => {
+    if (disk !== null) { f(panel.files.get(file)); panel.files.set(file, disk); disk = null; }
+    const next = f(panel.files.get(file));
+    if (next === panel.files.get(file)) return unchanged?.(cx);
+    panel.files.set(file, next);
+    done?.(cx);
+  };
+  panel.notifyOwner = (_cx, it, msg) => sent.push([it.group, msg]);
+  const v1 = "- [ ] 回归 #待验收 agent:t1\n- [ ] 补文档 #待验收\n";
+  const arm = (text = v1) => { panel.files = new Map([["demo.md", text]]); panel.acceptAll(cx, "demo.md", "demo"); return panel.bulk; };
+
+  expect(arm().snapshot).toHaveLength(2);
+  timers.at(-1)(cx);
+  expect(panel.bulk).toBe(null);
+
+  const stale = timers.length;
+  arm();
+  panel.filter = "recent";
+  panel.keepBulk();
+  expect(panel.bulk).toBe(null);
+  panel.filter = "project";
+  const fresh = arm();
+  timers[stale](cx); // 旧计时器不清掉新的确认态
+  panel.keepBulk();
+  expect(panel.bulk).toBe(fresh);
+
+  panel.files.set("demo.md", v1.replaceAll(" #待验收", ""));
+  panel.keepBulk();
+  expect(panel.bulk).toBe(null);
+  arm();
+  panel.files.delete("demo.md");
+  panel.keepBulk();
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  const v2 = "- [ ] 回归 #待验收 agent:t2\n" + v1 + "- [ ] 新增 #待验收\n";
+  panel.files.set("demo.md", v2);
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(panel.files.get("demo.md")).toBe(
+    `- [ ] 回归 #待验收 agent:t2\n- [ ] 回归 #待验收 agent:t1\n- [x] 补文档 done:${ymd(new Date())}\n- [ ] 新增 #待验收\n`);
+  expect(sent).toEqual([["demo", panel.wake.acceptMany(["补文档"])]]);
+  expect(notices).toEqual([panel.ui.acceptStale(1)]);
+  expect(panel.bulk).toBe(null);
+
+  // 跳过提示按最终那一轮：缓存里还是首击时的内容，磁盘上已插入同名项；全部跳过时提示、不唤醒。
+  arm();
+  disk = v2;
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(panel.files.get("demo.md")).toBe(v2.replace("- [ ] 补文档 #待验收", `- [x] 补文档 done:${ymd(new Date())}`));
+  expect(notices).toEqual([panel.ui.acceptStale(1), panel.ui.acceptStale(1)]);
+  expect(sent).toHaveLength(2);
+  arm("- [ ] 回归 #待验收 agent:t1\n");
+  panel.files.set("demo.md", "- [ ] 回归 #待验收 agent:t2\n- [ ] 回归 #待验收 agent:t1\n");
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(notices).toHaveLength(3);
+  expect(sent).toHaveLength(2);
+
+  // 两个无 id、原行相同的父项（只靠详情区分），确认前子项从 Mac 挪到 Linux 下：勾 0 项、写 0 次、唤醒 0 次。
+  const macLinux = "- [ ] 发布\n  Mac 版\n  - [ ] 回归 #待验收\n- [ ] 发布\n  Linux 版\n";
+  const moved = "- [ ] 发布\n  Mac 版\n- [ ] 发布\n  Linux 版\n  - [ ] 回归 #待验收\n";
+  const writes = [];
+  const edit = panel.edit;
+  panel.edit = (c, file, f, done, unchanged) => edit(c, file, f, (c) => { writes.push(file); done(c); }, unchanged);
+  arm(macLinux);
+  panel.files.set("demo.md", moved);
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(panel.files.get("demo.md")).toBe(moved);
+  expect(writes).toEqual([]);
+  expect(sent).toHaveLength(2);
+  expect(notices.at(-1)).toBe(panel.ui.acceptStale(1));
 });

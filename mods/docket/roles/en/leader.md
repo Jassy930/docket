@@ -57,6 +57,8 @@ On “{{EVENT_reject}}”, read `> {{FEEDBACK_LINE}}`. The panel normally sends 
 
 On “{{EVENT_accept}}”, verify that the item is checked in the file. Have the worker remove the temporary files and working directories it created for this task. Once it confirms wrap-up, close the tab opened specifically for the task. Check which dependent items can proceed and report the outcome.
 
+When the user accepts a whole project from its group header, you get one notice listing several titles. Verify and wrap up each item as above, then send one combined report.
+
 After replacing a worker or leader, finish the handover. Close the outgoing dedicated tab once its work is wrapped up and its role has been released. Before closing, inspect the tab ID, split terminals and child sessions in `herdr-app ls`, and check `agent:` references in open tasks. Preserve current leaders, liaisons, the hub, sessions referenced by unfinished items and sessions the user opened. Run `herdr-app do tab.close --id "$TAB_ID" --confirmed true` only when the whole tab can close.
 
 At startup and after midnight, the sidebar runs `bun '{{BIN}}/cleanup.js'`. With `policy.autoCleanup` set to its default of `true`, it closes eligible managed tabs. With `false`, it passes `--dry-run` and lists the candidates under `wouldClose` in the panel log.

@@ -7,7 +7,7 @@ import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
   props, setShared, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
-import { parseFile, projectFile, toggle, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
+import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
@@ -41,6 +41,7 @@ export default class Todo extends View {
     this.today = ymd(new Date());
     this.badge = undefined; // 上次设的角标，变了才再调 setBadge
     this.busy = new Set(); // 正在派发的事项，防连点
+    this.bulk = null; // 处于“确认通过”状态的分组：{ file, snapshot }
     this.processOpen = new Set(); // 项目进展里展开了详细过程的事项（keyOf）
     this.picking = null; // 正在选 agent 的事项
     const savedFilter = localStorage.getItem("filter");
@@ -192,13 +193,14 @@ export default class Todo extends View {
     return [...this.files].flatMap(([file, text]) => parseFile(file, text));
   }
 
-  edit(cx, file, f, done) {
+  // done 在写入成功后调用；unchanged 在确定无需写入时调用。
+  edit(cx, file, f, done, unchanged) {
     const path = this.config.todoDir + "/" + file;
     cx.spawn(async (cx) => {
       for (let i = 0; i < 2; i++) {
         const expected = this.files.get(file) ?? null;
         const next = f(expected);
-        if (next === expected) return;
+        if (next === expected) return unchanged?.(cx);
         try {
           await writeTextFile(path, next, expected);
           this.files.set(file, next);
@@ -264,6 +266,27 @@ export default class Todo extends View {
       const cur = parseFile(it.file, text).find((x) => keyOf(x) === key);
       return cur ? toggle(text, cur.line, cur.nth, ymd(new Date())) : text;
     }, (cx) => this.notifyOwner(cx, it, this.wake.accept(it.title)));
+  }
+
+  // 分组标题的“全部通过”：第一次点只进入确认态并记下此刻带验收标签的事项（快照），几秒内再点才执行；
+  // 移开、超时、离开项目页或分组里已没有候选时复原。执行时一次改写该项目文件，只给负责会话发一条汇总消息。
+  acceptAll(cx, file, group) {
+    const armed = this.bulk?.file === file ? this.bulk : null;
+    if (!armed) {
+      const next = this.bulk = { file, snapshot: acceptSnapshot(this.items().filter((it) => it.file === file)) };
+      cx.timer.after(4000, (cx) => { if (this.bulk === next) { this.bulk = null; cx.notify(); } });
+      cx.notify();
+      return;
+    }
+    this.bulk = null;
+    const today = ymd(new Date());
+    let last; // 最终写入（或确定无需写入）那一轮的结果
+    const stale = () => last.skipped && notify({ title: this.ui.acceptStale(last.skipped), level: "warning" });
+    this.edit(cx, file, (text) => (last = acceptMany(text, file, armed.snapshot, today)).text, (cx) => {
+      stale();
+      this.notifyOwner(cx, { group }, this.wake.acceptMany(last.titles));
+    }, stale);
+    cx.notify();
   }
 
   reject(cx) {
@@ -346,7 +369,12 @@ export default class Todo extends View {
         const it = this.items().find((item) => item.flags.includes(tags.acceptance));
         this.selected = this.rejecting = this.commenting = keyOf(it);
         this.picking = lineKey(it);
-        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), renderProjects(this, t), this.renderQuick(t)]);
+        const all = this.items();
+        const groups = (armed) => {
+          this.bulk = armed ? { file: it.file, snapshot: acceptSnapshot(all.filter((x) => x.file === it.file)) } : null;
+          return v_flex().id(`check-groups-${armed}`).children(this.groups(t, itemViews(all, this.today).project, all, { spaces: spaces(), agents: new Map() }));
+        };
+        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), this.renderQuick(t)]);
       }));
     }
     if (this.loadError) return div().p(16).text_color(t.blocked).child(this.ui.loadError(this.loadError));
@@ -454,7 +482,15 @@ export default class Todo extends View {
     else run("tab.new", { mod: MOD_NAME, props: { view: "projects", ...(key && { jump: key }) }, name: this.ui.projects });
   }
 
+  // 离开项目页、分组消失或分组里已没有验收候选时，取消“确认通过”（触屏切页不一定有移开事件）。
+  keepBulk() {
+    const file = this.bulk?.file;
+    if (file && (this.filter !== "project" || !this.items().some((it) => it.file === file && !it.done && it.flags.includes(tags.acceptance))))
+      this.bulk = null;
+  }
+
   renderPanel(t) {
+    this.keepBulk();
     const all = this.items();
     const open = all.filter((it) => !it.done).length;
     const views = itemViews(all, this.today, addr => this.ages.get(addr)?.ms ?? 0);
@@ -506,12 +542,20 @@ export default class Todo extends View {
       const { file, open, done } = project;
       const k = group(project);
       const sp = k && ctx.spaces.find(sp => slug(sp.name) === k);
+      const review = open.filter(i => items[i].flags.includes(tags.acceptance)).length;
+      const armed = this.bulk?.file === file ? this.bulk : null;
       const header = h_flex().id(`g-${k ?? "-"}`).mx(2).mt(8).px(6).py(3).gap(6).items_center().rounded(4).text_size(11.5)
         .child(div().font_semibold().text_color(sp?.active ? t.accent : sp ? t.muted : t.dim).child(k ?? this.ui.noSpace))
         .when(Boolean(sp?.active), (el) => el.child(div().text_color(t.dim).child(this.ui.current)))
         .when(Boolean(k) && !sp, (el) => el.child(div().text_color(t.dim).child(this.ui.missing)))
         .child(div().flex_1())
         .child(div().text_color(t.dim).child(open.length ? this.ui.groupOpen(open.length) : this.ui.allDone))
+        .when(review > 0, (el) => el.child(
+          div().id(`acc-all-${file}`).px(6).rounded(4).cursor_pointer().tooltip(this.ui.acceptAllTip)
+            .bg(armed ? t.done : t.raised).text_color(armed ? t.background : t.done).hover((s) => s.bg(armed ? t.done : t.selected))
+            .on_hover((hovered, cx) => { if (!hovered && this.bulk?.file === file) { this.bulk = null; cx.notify(); } })
+            .on_click((_e, cx) => { cx.stop_propagation(); this.acceptAll(cx, file, k); })
+            .child(armed ? this.ui.acceptAllConfirm(armed.snapshot.length) : this.ui.acceptAll(review))))
         .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(this.ui.switchSpace)
           .on_click(() => run("space.select", { id: sp.id })));
       const rows = [header, ...open.map(i => this.row(t, items[i], i, ctx))];

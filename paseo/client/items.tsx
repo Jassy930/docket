@@ -1,9 +1,9 @@
 import { type PluginHostProps, type PluginWorkspacePanelProps, useRpc, useSettings, useSubscription, useWorkspace } from "@getpaseo/plugin/client";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { dataSettings, listPreferences } from "../shared/settings";
-import { actOnItem, type ActionInput, itemsChanged, listItems } from "../shared/items";
+import { acceptProject, actOnItem, type ActionInput, type Armed, itemsChanged, keepArmed, listItems } from "../shared/items";
 import { ItemRow } from "./item-row";
 
 type Filter = "pending" | "recent" | "project";
@@ -37,8 +37,24 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
     mutationFn: ({ input }: { title: string; input: ActionInput }) => run(input),
     onSettled: () => query.refetch(),
   });
+  const acceptAll = useRpc(acceptProject);
+  const bulk = useMutation({
+    mutationFn: ({ dir, file, snapshot }: Armed) => acceptAll({ dir, file, snapshot }),
+    onSettled: () => query.refetch(),
+  });
+  // “全部通过”第一次点只记下当时的验收快照并进入确认态，几秒内再点才执行；移开、超时或 keepArmed 不成立时复原。
+  const [armed, setArmed] = useState<Armed | null>(null);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(null), 4000);
+    return () => clearTimeout(timer);
+  }, [armed]);
   const data = query.data;
+  const now = { host: host.id, revision, filter, data };
+  useEffect(() => { if (armed && !keepArmed(armed, now)) setArmed(null); });
+  const busy = mutation.isPending || bulk.isPending;
   const receipt = mutation.data?.notification;
+  const bulkReceipt = bulk.data;
   const counts = { pending: data?.views.pending.length, recent: data?.views.recent.length, project: data?.items.length };
   const expanded = preferences.status === "ready" ? preferences.values.expandedProjects : [];
   function toggleDone(key: string) {
@@ -55,7 +71,7 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
     if (!data) return null;
     const item = data.items[index];
     return <ItemRow key={item.key} scope={[host.id, revision]} item={item} colors={colors} file={item.file} dir={data.dir}
-      openProject={() => openProjectItem(item.key)} grouped={filter === "project"} compact={layout.compact} busy={mutation.isPending} submit={(input, onWritten) =>
+      openProject={() => openProjectItem(item.key)} grouped={filter === "project"} compact={layout.compact} busy={busy} submit={(input, onWritten) =>
         mutation.mutate({ title: item.title, input }, { onSuccess: onWritten })} />;
   }
 
@@ -75,6 +91,13 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
             : `未通知（${receipt.reason}）`}</Text>
         </View>}
         {mutation.isError && <Text selectable style={{ color: colors.statusDanger }}>{mutation.error.message}</Text>}
+        {bulkReceipt && <View accessibilityLiveRegion="polite">
+          <Text selectable style={{ color: colors.statusSuccess }}>已通过 {bulkReceipt.accepted.length} 项 · {bulk.variables?.file}</Text>
+          {bulkReceipt.skipped > 0 && <Text selectable style={{ color: colors.statusDanger }}>{bulkReceipt.skipped} 项在确认前有变动，没有勾选，请重新确认</Text>}
+          <Text selectable style={{ color: muted }}>{"to" in bulkReceipt.notification
+            ? `已通知负责人 · ${bulkReceipt.notification.to}` : `未通知（${bulkReceipt.notification.reason}）`}</Text>
+        </View>}
+        {bulk.isError && <Text selectable style={{ color: colors.statusDanger }}>{bulk.error.message}</Text>}
         <View style={controls}>
           {data && (Object.keys(data.tabs) as Filter[]).map(name => (
             <Pressable key={name} accessibilityRole="button" accessibilityState={{ selected: name === filter }}
@@ -89,13 +112,25 @@ export function ItemsScreen({ theme: { colors }, layout, host, project, openProj
         {query.isError ? <Text selectable style={{ color: colors.statusDanger }}>{query.error.message}</Text>
           : !data ? null : counts[filter] === 0 ? <Text style={{ color: muted }}>{data.fileCount ? "没有符合筛选的事项。" : "目录中没有 Markdown 文件。"}</Text>
           : filter !== "project" ? data.views[filter].map(row)
-          : data.views.project.map(({ file, open, done }) => {
+          : data.views.project.map(({ file, open, done, accept }) => {
             const key = data.dir + "/" + file;
             const showDone = expanded.includes(key);
+            const mine = armed?.file === file && keepArmed(armed, now) ? armed : null;
             return <View key={key}>
               <View style={{ ...controls, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 4 }}>
                 <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: "600" }}>{file}</Text>
                 <Text style={{ color: muted }}>{open.length} 条未完成</Text>
+                {accept.length > 0 && <Pressable accessibilityRole="button" disabled={busy}
+                  onHoverOut={() => mine && setArmed(null)}
+                  onPress={() => {
+                    if (!mine) return setArmed({ host: host.id, dir: data.dir, revision, file, snapshot: accept });
+                    setArmed(null);
+                    bulk.mutate(mine);
+                  }}
+                  style={{ ...button, backgroundColor: mine ? colors.statusSuccess : colors.surface2 }}>
+                  <Text style={{ color: mine ? colors.accentForeground : colors.statusSuccess }}>
+                    {mine ? `确认通过 ${mine.snapshot.length} 项` : `全部通过 ${accept.length}`}</Text>
+                </Pressable>}
               </View>
               {open.map(row)}
               {done.length > 0 && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showDone }}

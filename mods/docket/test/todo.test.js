@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { selectItem, checkAction } from "../bin/item.js";
-import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent } from "../todo.js";
+import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent, acceptMany, acceptSnapshot } from "../todo.js";
 
 const doc = "# 待办\n- [ ] 甲 @2030-11-26\n\n  - [x] 乙\n备注\n";
 
@@ -306,4 +306,106 @@ test("从清单定位进展事项，保留全部项目、切换冲突筛选，�
   expect(projectJump(items, key, "B").projectPick).toBe("A");
   expect(projectJump(items, keyOf(items[2]), "A").projectPick).toBeNull();
   expect(projectJump(items, "已移走", "B")).toBeNull();
+});
+
+const snap = (text, pick = () => true) => acceptSnapshot(parseFile("示例.md", text)).filter(pick);
+const accept = (text, snapshot) => acceptMany(text, "示例.md", snapshot, "2030-02-03");
+
+test("批量验收按首击快照勾选：子事项照勾、不连带父项，快照后的变化不扩大范围", () => {
+  const before = [
+    "- [ ] 父项",
+    "  > 说明",
+    "  - [ ] 子项 #待验收 agent:t1",
+    "- [ ] 父项带标签 #待验收",
+    "  - [ ] 子项不带",
+    "- [ ] 稍后去标签 #待验收",
+    "- [ ] 稍后删除 #待验收",
+    "- [x] 已完成 #待验收 done:2030-01-01",
+  ].join("\n");
+  const after = before.replace("稍后去标签 #待验收", "稍后去标签").replace("- [ ] 稍后删除 #待验收\n", "") + "\n- [ ] 快照后新增 #待验收";
+  const { text, titles, skipped } = accept(after, snap(before));
+  expect(titles).toEqual(["子项", "父项带标签"]);
+  expect(skipped).toBe(2); // 去标签改了整行、删除项不在了，都认不出
+  expect(text).toBe([
+    "- [ ] 父项",
+    "  > 说明",
+    "  - [x] 子项 agent:t1 done:2030-02-03",
+    "- [x] 父项带标签 done:2030-02-03",
+    "  - [ ] 子项不带",
+    "- [ ] 稍后去标签",
+    "- [x] 已完成 #待验收 done:2030-01-01",
+    "- [ ] 快照后新增 #待验收",
+  ].join("\n"));
+  expect(accept(before, [])).toEqual({ text: before, titles: [], skipped: 0 });
+});
+
+test("批量验收遇到同名插入或重排就放弃整组，完全相同的行照常勾选", () => {
+  const one = "- [ ] 回归 #待验收 agent:t1";
+  const inserted = ["- [ ] 回归 #待验收 agent:t2", one].join("\n");
+  expect(accept(inserted, snap(one))).toEqual({ text: inserted, titles: [], skipped: 1 });
+
+  const pair = ["- [ ] 回归 #待验收 agent:t1", "- [ ] 回归 #待验收 agent:t2"].join("\n");
+  const swapped = pair.split("\n").reverse().join("\n");
+  expect(accept(swapped, snap(pair))).toEqual({ text: swapped, titles: [], skipped: 2 });
+
+  const same = ["- [ ] 重复 #待验收", "- [ ] 普通", "- [ ] 重复 #待验收"].join("\n");
+  const second = snap(same, (s) => s.occurrence === 1);
+  expect(accept(same, second).text).toBe(["- [ ] 重复 #待验收", "- [ ] 普通", "- [x] 重复 done:2030-02-03"].join("\n"));
+  expect(accept(same, snap(same)).titles).toEqual(["重复", "重复"]);
+
+  const withId = "- [ ] 带编号 id:x1 #待验收";
+  expect(accept("- [ ] 新插入\n" + withId, snap(withId)).titles).toEqual(["带编号"]);
+});
+
+test("批量验收不把含 | 的标题和同名第二项混为一项", () => {
+  const text = ["- [ ] 回归", "- [ ] 回归 #待验收", "- [ ] 回归|1 #待验收"].join("\n");
+  const { text: out, titles } = accept(text, snap(text, (s) => s.title === "回归|1"));
+  expect(titles).toEqual(["回归|1"]);
+  expect(out).toBe(["- [ ] 回归", "- [ ] 回归 #待验收", "- [x] 回归|1 done:2030-02-03"].join("\n"));
+});
+
+test("勾选只看行首复选框，标题里的 [x] / [X] 不算已完成", () => {
+  const a = "- [ ] 演示 [x] 勾选 #待验收", b = "- [ ] 补文档 [X] #待验收";
+  expect(toggle(a, a, 0, "2030-02-03")).toBe("- [x] 演示 [x] 勾选 done:2030-02-03");
+  expect(toggle("- [x] 演示 [x] done:2030-02-03", "- [x] 演示 [x] done:2030-02-03")).toBe("- [ ] 演示 [x]");
+  const text = [a, b, "- [ ] 补文档"].join("\n");
+  const { text: out, titles } = accept(text, snap(text));
+  expect(titles).toEqual(["演示 [x] 勾选", "补文档 [X]"]);
+  expect(out).toBe(["- [x] 演示 [x] 勾选 done:2030-02-03", "- [x] 补文档 [X] done:2030-02-03", "- [ ] 补文档"].join("\n"));
+});
+
+test("批量验收不跨同名父项勾子项：父项有 id 按 id 归属，没有 id 按祖先原行，归属变了就跳过", () => {
+  const before = ["- [ ] 发布 id:mac", "  - [ ] 回归 #待验收", "- [ ] 发布 id:linux", "  - [ ] 回归"].join("\n");
+  const moved = ["- [ ] 发布 id:linux", "  - [ ] 回归 #待验收", "- [ ] 发布 id:mac", "  - [ ] 回归"].join("\n");
+  expect(accept(moved, snap(before))).toEqual({ text: moved, titles: [], skipped: 1 });
+  const reparented = ["- [ ] 发布 id:mac", "- [ ] 发布 id:linux", "  - [ ] 回归", "  - [ ] 回归 #待验收"].join("\n");
+  expect(accept(reparented, snap(before))).toEqual({ text: reparented, titles: [], skipped: 1 });
+  // 同一父项换了位置，归属不变，照常勾选。
+  const reordered = ["- [ ] 发布 id:linux", "  - [ ] 回归", "- [ ] 发布 id:mac", "  - [ ] 回归 #待验收"].join("\n");
+  expect(accept(reordered, snap(before)).text).toBe(reordered.replace("回归 #待验收", `回归 done:2030-02-03`).replace("- [ ] 回归 done", "- [x] 回归 done"));
+
+  const plain = ["- [ ] 发布 mac", "  - [ ] 回归 #待验收", "- [ ] 发布 linux", "  - [ ] 回归"].join("\n");
+  const swapped = ["- [ ] 发布 linux", "  - [ ] 回归 #待验收", "- [ ] 发布 mac", "  - [ ] 回归"].join("\n");
+  expect(accept(swapped, snap(plain))).toEqual({ text: swapped, titles: [], skipped: 1 });
+  const twins = ["- [ ] 发布", "  - [ ] 回归 #待验收", "- [ ] 发布", "  - [ ] 回归"].join("\n");
+  const twinsSwapped = ["- [ ] 发布", "  - [ ] 回归", "- [ ] 发布", "  - [ ] 回归 #待验收"].join("\n");
+  expect(accept(twinsSwapped, snap(twins))).toEqual({ text: twinsSwapped, titles: [], skipped: 1 });
+});
+
+// 复核报告的例子：两个无 id、原行相同的父项，只靠详情区分。
+const macLinux = ["- [ ] 发布", "  Mac 版", "  - [ ] 回归 #待验收", "- [ ] 发布", "  Linux 版"].join("\n");
+const macLinuxMoved = ["- [ ] 发布", "  Mac 版", "- [ ] 发布", "  Linux 版", "  - [ ] 回归 #待验收"].join("\n");
+
+test("同一归属对应多个相同父块时，子项挪到另一块下不会被勾", () => {
+  expect(accept(macLinuxMoved, snap(macLinux))).toEqual({ text: macLinuxMoved, titles: [], skipped: 1 });
+});
+
+test("文件未变但有两个相同的无 id 父块时，这类子项跳过、其他项照常勾", () => {
+  const text = ["- [ ] 发布", "  - [ ] 回归 #待验收", "- [ ] 发布", "  - [ ] 打包 #待验收",
+    "- [ ] 独立项 #待验收", "- [ ] 收尾", "  - [ ] 归档 #待验收"].join("\n");
+  const { text: out, titles, skipped } = accept(text, snap(text));
+  expect(titles).toEqual(["独立项", "归档"]);
+  expect(skipped).toBe(2);
+  expect(out).toBe(text.replace("独立项 #待验收", "独立项 done:2030-02-03").replace("- [ ] 独立项", "- [x] 独立项")
+    .replace("  - [ ] 归档 #待验收", "  - [x] 归档 done:2030-02-03"));
 });

@@ -299,14 +299,69 @@ function replaceLine(text, line, nth, f) {
   return lines.join("\n");
 }
 
-// Reopening removes the completion date so the task stays out of the archive.
-export const toggle = (text, line, nth = 0, today = null) =>
-  replaceLine(text, line, nth, (l) => {
-    const done = /\[[xX]\]/.test(l);
-    let flipped = l.replace(/\[([ xX])\]/, done ? "[ ]" : "[x]").replace(DONE, "");
-    if (!done) flipped = withoutFlag(flipped, tags.acceptance);
-    return !done && today ? `${flipped} done:${today}` : flipped;
+// 只看行首复选框（标题里的 "[x]" 不算）。勾上时去掉验收标签并写完成日期；取消勾选时去掉完成日期，免得被归档。
+function flip(l, today) {
+  const done = ITEM.exec(l)[2] !== " ";
+  let flipped = l.replace(/\[[ xX]\]/, done ? "[ ]" : "[x]").replace(DONE, "");
+  if (!done) flipped = withoutFlag(flipped, tags.acceptance);
+  return !done && today ? `${flipped} done:${today}` : flipped;
+}
+export const toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => flip(l, today));
+
+// 批量验收的快照，在第一次点击时对单个文件的事项取。有 id 按 id 认；没有 id 的按“归属 + 标题”分组，
+// 记下整组原行和它在组里的序号，确认时整组原样未变才认，同名项被插入、删除或重排都放弃（算进 skipped，提示重新确认）。
+// 归属区分同名父项：父项有 id 用 id，否则用父项的归属加父项原行（一直追到有 id 的祖先或顶层）。
+// 同一个归属对应不止一个父块（无 id、祖先和原行都相同）时认不出子项属于哪一块，归属记为 null，这类子项总是跳过，留给单项验收。
+function owners(items) {
+  const stack = [], paths = [];
+  const own = items.map((it) => {
+    while (stack.length && stack.at(-1).it.indent >= it.indent) stack.pop();
+    const owner = stack.at(-1)?.path ?? "";
+    const path = it.id ? `id:${it.id}` : `${owner}\n${it.line}`;
+    stack.push({ it, path });
+    paths.push(path);
+    return owner;
   });
+  const blocks = new Map();
+  for (const path of paths) blocks.set(path, (blocks.get(path) ?? 0) + 1);
+  return own.map((owner) => owner && blocks.get(owner) > 1 ? null : owner);
+}
+const groupOf = (items, own, owner, title) => items.filter((it, i) => own[i] === owner && it.title === title);
+export function acceptSnapshot(items) {
+  const own = owners(items);
+  return items.flatMap((it, i) => {
+    if (it.done || !it.flags.includes(tags.acceptance)) return [];
+    const group = groupOf(items, own, own[i], it.title);
+    return [{ id: it.id, owner: own[i], title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) }];
+  });
+}
+
+// 按项目批量验收：只勾快照里认得出、仍带验收标签且未完成的事项，子事项照勾，不连带父项。
+// 一次遍历改行，返回新文本、实际勾上的标题（文件顺序）和认不出的快照条数。
+export function acceptMany(text, file, snapshot, today) {
+  const items = parseFile(file, text);
+  const own = owners(items);
+  const lines = (text ?? "").split("\n");
+  const rows = new Map();
+  let skipped = 0;
+  for (const s of snapshot) {
+    const byId = s.id && items.filter((it) => it.id === s.id);
+    const group = !s.id && s.owner !== null && groupOf(items, own, s.owner, s.title);
+    const it = byId ? (byId.length === 1 ? byId[0] : null)
+      : group && group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
+    if (!it) { skipped++; continue; }
+    if (it.done || !it.flags.includes(tags.acceptance)) continue;
+    rows.set(locate(lines, it.line, it.nth), it.title); // 先全部定位、后改行，相同整行的 nth 不会错位
+  }
+  const titles = [];
+  for (const [i, title] of [...rows].sort((a, b) => a[0] - b[0])) {
+    const next = flip(lines[i], today);
+    if (ITEM.exec(next)?.[2] === " ") continue;
+    lines[i] = next;
+    titles.push(title);
+  }
+  return { text: titles.length ? lines.join("\n") : text, titles, skipped };
+}
 
 // 在事项自己的详情 / prompt 行末尾（子事项之前）追加一行 prompt："> <note>"。打回意见用它，留在文件和 git 历史里。
 export function addPromptLine(text, line, nth, note) {

@@ -1,10 +1,11 @@
 import { defineAgentTool, type AgentToolResult, type PluginServerContext } from "@getpaseo/plugin/server";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { appointLeader, listProjectKeys } from "../shared/leader";
 import { assignAgent, attachImage, checkDispatch, dispatchTask, findItem, leaderEn, leaderZh, listFiles, loadConfig,
   loadItems, resolveComment, roleValues, ui, writeItem, ymd } from "./generated/core.js";
 import { createHost, reportTool, supportsDocketTools, type Host } from "./host";
+import { serial } from "./actions";
 
 type Config = ReturnType<typeof loadConfig>;
 type Labels = Readonly<Record<string, string>>;
@@ -26,6 +27,13 @@ function failure(error: unknown): AgentToolResult {
   const message = error instanceof Error ? error.message : String(error);
   return { isError: true, text: JSON.stringify({ exitCode, message }), structuredContent: { exitCode, message } };
 }
+
+// 派发写回和附图登记对事项文件的读改写走按文件的队列；派发、发消息在队列外。
+type Selected = ReturnType<typeof findItem>;
+export const recordAgent = (config: Config, item: Selected, line: string, id: string): Promise<boolean> =>
+  serial(join(config.todoDir, item.file), () => assignAgent(config, item, line, id));
+export const recordImage = (config: Config, item: Selected, path: string, caption: string | undefined, source: string) =>
+  serial(join(config.todoDir, item.file), () => attachImage(config, item, path, caption, source));
 
 async function dispatch(config: Config, host: Host, caller: string, labels: Labels, input: z.infer<typeof dispatchInput>) {
   const { project, line, nth, to, provider } = input;
@@ -57,7 +65,7 @@ async function dispatch(config: Config, host: Host, caller: string, labels: Labe
   let wrote = false;
   let warning: string | undefined;
   try {
-    wrote = await assignAgent(config, item, line, id);
+    wrote = await recordAgent(config, item, line, id);
     if (!wrote) warning = "事项行已变化，请核对并补记 agent ID";
   } catch (error) {
     warning = String(error);
@@ -106,7 +114,7 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
             checkProject(labels, project);
             const current = await config();
             const item = findItem(loadItems(current), line, nth, project, current.lang);
-            const result = await resolveComment(current, item, reply, ymd(new Date()));
+            const result = await serial(join(current.todoDir, item.file), () => resolveComment(current, item, reply, ymd(new Date())));
             return { text: JSON.stringify(result), structuredContent: result };
           } catch (error) { return failure(error); }
         },
@@ -119,7 +127,7 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
             checkProject(labels, project);
             const current = await config();
             const item = findItem(loadItems(current), line, nth, project, current.lang);
-            const { date } = await writeItem(current, item, "status", { status, report }, ymd(new Date()));
+            const { date } = await serial(join(current.todoDir, item.file), () => writeItem(current, item, "status", { status, report }, ymd(new Date())));
             return { text: `已更新「${item.title}」的现状（${date}）${report ? "并追加汇报" : ""}` };
           } catch (error) { return failure(error); }
         },
@@ -142,7 +150,7 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
           if (image) {
             const current = await config();
             const item = findItem(loadItems(current), image.line, image.nth, project, current.lang);
-            await attachImage(current, item, image.path, image.caption, agent.id);
+            await recordImage(current, item, image.path, image.caption, agent.id);
           }
           await host.send(owner, `[docket 汇报 from ${agent.id}] ${message}`);
           return { text: `已汇报给 ${owner}` };
