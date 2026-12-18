@@ -193,13 +193,14 @@ export default class Todo extends View {
     return [...this.files].flatMap(([file, text]) => parseFile(file, text));
   }
 
-  edit(cx, file, f, done) {
+  // done 在写入成功后调用；unchanged 在确定无需写入时调用。
+  edit(cx, file, f, done, unchanged) {
     const path = this.config.todoDir + "/" + file;
     cx.spawn(async (cx) => {
       for (let i = 0; i < 2; i++) {
         const expected = this.files.get(file) ?? null;
         const next = f(expected);
-        if (next === expected) return;
+        if (next === expected) return unchanged?.(cx);
         try {
           await writeTextFile(path, next, expected);
           this.files.set(file, next);
@@ -279,14 +280,12 @@ export default class Todo extends View {
     }
     this.bulk = null;
     const today = ymd(new Date());
-    const { skipped } = acceptMany(this.files.get(file), file, armed.snapshot, today);
-    if (skipped) notify({ title: this.ui.acceptStale(skipped), level: "warning" });
-    let titles = [];
-    this.edit(cx, file, (text) => {
-      const r = acceptMany(text, file, armed.snapshot, today);
-      titles = r.titles;
-      return r.text;
-    }, (cx) => this.notifyOwner(cx, { group }, this.wake.acceptMany(titles)));
+    let last; // 最终写入（或确定无需写入）那一轮的结果
+    const stale = () => last.skipped && notify({ title: this.ui.acceptStale(last.skipped), level: "warning" });
+    this.edit(cx, file, (text) => (last = acceptMany(text, file, armed.snapshot, today)).text, (cx) => {
+      stale();
+      this.notifyOwner(cx, { group }, this.wake.acceptMany(last.titles));
+    }, stale);
     cx.notify();
   }
 

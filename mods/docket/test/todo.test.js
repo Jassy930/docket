@@ -373,3 +373,21 @@ test("勾选只看行首复选框，标题里的 [x] / [X] 不算已完成", () 
   expect(titles).toEqual(["演示 [x] 勾选", "补文档 [X]"]);
   expect(out).toBe(["- [x] 演示 [x] 勾选 done:2030-02-03", "- [x] 补文档 [X] done:2030-02-03", "- [ ] 补文档"].join("\n"));
 });
+
+test("批量验收不跨同名父项勾子项：父项有 id 按 id 归属，没有 id 按祖先原行，归属变了就跳过", () => {
+  const before = ["- [ ] 发布 id:mac", "  - [ ] 回归 #待验收", "- [ ] 发布 id:linux", "  - [ ] 回归"].join("\n");
+  const moved = ["- [ ] 发布 id:linux", "  - [ ] 回归 #待验收", "- [ ] 发布 id:mac", "  - [ ] 回归"].join("\n");
+  expect(accept(moved, snap(before))).toEqual({ text: moved, titles: [], skipped: 1 });
+  const reparented = ["- [ ] 发布 id:mac", "- [ ] 发布 id:linux", "  - [ ] 回归", "  - [ ] 回归 #待验收"].join("\n");
+  expect(accept(reparented, snap(before))).toEqual({ text: reparented, titles: [], skipped: 1 });
+  // 同一父项换了位置，归属不变，照常勾选。
+  const reordered = ["- [ ] 发布 id:linux", "  - [ ] 回归", "- [ ] 发布 id:mac", "  - [ ] 回归 #待验收"].join("\n");
+  expect(accept(reordered, snap(before)).text).toBe(reordered.replace("回归 #待验收", `回归 done:2030-02-03`).replace("- [ ] 回归 done", "- [x] 回归 done"));
+
+  const plain = ["- [ ] 发布 mac", "  - [ ] 回归 #待验收", "- [ ] 发布 linux", "  - [ ] 回归"].join("\n");
+  const swapped = ["- [ ] 发布 linux", "  - [ ] 回归 #待验收", "- [ ] 发布 mac", "  - [ ] 回归"].join("\n");
+  expect(accept(swapped, snap(plain))).toEqual({ text: swapped, titles: [], skipped: 1 });
+  const twins = ["- [ ] 发布", "  - [ ] 回归 #待验收", "- [ ] 发布", "  - [ ] 回归"].join("\n");
+  const twinsSwapped = ["- [ ] 发布", "  - [ ] 回归", "- [ ] 发布", "  - [ ] 回归 #待验收"].join("\n");
+  expect(accept(twinsSwapped, snap(twins))).toEqual({ text: twinsSwapped, titles: [], skipped: 1 });
+});

@@ -769,22 +769,38 @@ function flip(l, today) {
   return !done && today ? `${flipped} done:${today}` : flipped;
 }
 var toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => flip(l, today));
-var sameName = (items, x) => items.filter((it) => it.parent === x.parent && it.title === x.title);
+function owners(items) {
+  const stack = [];
+  return items.map((it) => {
+    while (stack.length && stack.at(-1).it.indent >= it.indent)
+      stack.pop();
+    const p = stack.at(-1);
+    const owner = p ? p.it.id ? `id:${p.it.id}` : `${p.owner}
+${p.it.line}` : "";
+    stack.push({ it, owner });
+    return owner;
+  });
+}
+var groupOf = (items, own, owner, title) => items.filter((it, i) => own[i] === owner && it.title === title);
 function acceptSnapshot(items) {
-  return items.filter((it) => !it.done && it.flags.includes(tags.acceptance)).map((it) => {
-    const group = sameName(items, it);
-    return { id: it.id, parent: it.parent, title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) };
+  const own = owners(items);
+  return items.flatMap((it, i) => {
+    if (it.done || !it.flags.includes(tags.acceptance))
+      return [];
+    const group = groupOf(items, own, own[i], it.title);
+    return [{ id: it.id, owner: own[i], title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) }];
   });
 }
 function acceptMany(text, file, snapshot, today) {
   const items = parseFile(file, text);
+  const own = owners(items);
   const lines = (text ?? "").split(`
 `);
   const rows = new Map;
   let skipped = 0;
   for (const s of snapshot) {
     const byId = s.id && items.filter((it2) => it2.id === s.id);
-    const group = !s.id && sameName(items, s);
+    const group = !s.id && groupOf(items, own, s.owner, s.title);
     const it = byId ? byId.length === 1 ? byId[0] : null : group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
     if (!it) {
       skipped++;

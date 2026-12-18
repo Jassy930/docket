@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acceptSnapshot, loadConfig, parseFile } from "../server/generated/core.js";
 import { acceptItems, runAction } from "../server/actions";
+import { recordAgent, recordImage } from "../server/leader";
 import { readGroups } from "../server/items";
 import { keepArmed } from "../shared/items";
 
@@ -62,4 +63,51 @@ test("确认态绑定首击的主机、目录、设置版本和文件，切页�
   expect(keepArmed(armed, { ...now, data: data("/a", []) })).toBe(false);
   expect(keepArmed(armed, { ...now, data: { dir: "/a", views: { project: [] } } })).toBe(false);
   expect(keepArmed(null, now)).toBe(false);
+});
+
+test("同名父项下的同名子项归属变了就不勾、不发通知", async () => {
+  const before = ["- [ ] 发布 id:mac", "  - [ ] 回归 #待验收", "- [ ] 发布 id:linux", "  - [ ] 回归"].join("\n");
+  const moved = ["- [ ] 发布 id:linux", "  - [ ] 回归 #待验收", "- [ ] 发布 id:mac", "  - [ ] 回归"].join("\n");
+  writeFileSync(join(config.todoDir, "demo.md"), moved);
+  const out = await acceptItems(config, host,
+    { dir: config.todoDir, file: "demo.md", snapshot: acceptSnapshot(parseFile("demo.md", before)) }, "2030-02-03");
+  expect(out).toMatchObject({ accepted: [], skipped: 1 });
+  expect(read()).toBe(moved);
+  expect(sent).toEqual([]);
+});
+
+// 批量验收和另一项写入同时开始：不排队时后写的一方会拿旧内容覆盖先写的一方。读写交错的时序不固定，所以跑 5 轮。
+const lines = ["- [ ] 甲 #待验收", "- [ ] 乙", "- [ ] 丙"];
+async function racing(other) {
+  writeFileSync(join(config.todoDir, "demo.md"), lines.join("\n"));
+  const items = parseFile("demo.md", lines.join("\n"));
+  const input = { dir: config.todoDir, file: "demo.md", snapshot: acceptSnapshot(items) };
+  const [accepted, result] = await Promise.all([acceptItems(config, host, input, "2030-02-03"), other(items)]);
+  expect(accepted.accepted).toEqual(["甲"]);
+  expect(read()).toContain("- [x] 甲 done:2030-02-03");
+  return result;
+}
+
+test("派发写回与批量验收按文件串行，指派和勾选都保留", async () => {
+  for (let round = 0; round < 5; round++) {
+    const wrote = await racing(items => recordAgent(config, items[1], items[1].line, "mock-worker"));
+    expect(wrote).toBe(true);
+    expect(read()).toContain("- [ ] 乙 agent:mock-worker");
+  }
+});
+
+test("附图登记与批量验收按文件串行，附图引用和勾选都保留", async () => {
+  const previous = process.env.HERDR_APP_HOME;
+  process.env.HERDR_APP_HOME = join(root, "herdr");
+  try {
+    const png = join(root, "proof.png");
+    writeFileSync(png, Buffer.from("89504e470d0a1a0a", "hex"));
+    for (let round = 0; round < 5; round++) {
+      const name = await racing(items => recordImage(config, items[2], png, "截图", "mock-worker"));
+      expect(read()).toContain(`截图 · ${name}`);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.HERDR_APP_HOME;
+    else process.env.HERDR_APP_HOME = previous;
+  }
 });

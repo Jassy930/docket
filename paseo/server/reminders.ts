@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { PluginNotifications } from "@getpaseo/plugin/server";
 import { archive, dueLabel, isDue, keyOf, kinds, loadConfig, localTag, neededIds, readJson, threadEntry, ui } from "./generated/core.js";
 import { readItemFiles } from "./items";
+import { serial } from "./actions";
 
 type Config = ReturnType<typeof loadConfig>;
 type Snapshot = Awaited<ReturnType<typeof readItemFiles>>;
@@ -12,22 +13,25 @@ type DirectoryState = { date: string; sent: string[]; replies: string[]; archive
 
 const needsAttention = (item: Item, today: string) => isDue(item, today) || (!item.done && item.flags.length > 0);
 
-function archiveFiles({ todoDir }: Config, { groups, lang, today }: Snapshot) {
+// 和面板写入共用按文件的队列；在队内复核源文本未变，再追加月档、改写源文件。
+export async function archiveFiles({ todoDir }: Config, { groups, lang, today }: Snapshot) {
   const words = lang === "zh" ? ui.zh : ui.en;
   const needed = neededIds(groups.flatMap(group => group.items));
   for (const { file, text } of groups) {
     const result = archive(text, today, 3, needed);
     if (result.text === text) continue;
     const source = join(todoDir, file);
-    if (readFileSync(source, "utf8") !== text) continue;
-    for (const [month, block] of Object.entries(result.moved)) {
-      const dir = join(todoDir, "archive", file.slice(0, -3));
-      mkdirSync(dir, { recursive: true });
-      const dest = join(dir, month + ".md");
-      const header = existsSync(dest) ? "" : `# ${words.archive} ${month}\n\n`;
-      appendFileSync(dest, header + block);
-    }
-    writeFileSync(source, result.text);
+    await serial(source, async () => {
+      if (readFileSync(source, "utf8") !== text) return;
+      for (const [month, block] of Object.entries(result.moved)) {
+        const dir = join(todoDir, "archive", file.slice(0, -3));
+        mkdirSync(dir, { recursive: true });
+        const dest = join(dir, month + ".md");
+        const header = existsSync(dest) ? "" : `# ${words.archive} ${month}\n\n`;
+        appendFileSync(dest, header + block);
+      }
+      writeFileSync(source, result.text);
+    });
   }
 }
 
@@ -93,7 +97,7 @@ export async function runMaintenance(config: Config, notifications: PluginNotifi
   }
   save();
   if (state.archivedOn !== today && await archiveEnabled()) {
-    archiveFiles(config, snapshot);
+    await archiveFiles(config, snapshot);
     state.archivedOn = today;
     save();
   }

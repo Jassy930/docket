@@ -28,6 +28,13 @@ function failure(error: unknown): AgentToolResult {
   return { isError: true, text: JSON.stringify({ exitCode, message }), structuredContent: { exitCode, message } };
 }
 
+// 派发写回和附图登记对事项文件的读改写走按文件的队列；派发、发消息在队列外。
+type Selected = ReturnType<typeof findItem>;
+export const recordAgent = (config: Config, item: Selected, line: string, id: string): Promise<boolean> =>
+  serial(join(config.todoDir, item.file), () => assignAgent(config, item, line, id));
+export const recordImage = (config: Config, item: Selected, path: string, caption: string | undefined, source: string) =>
+  serial(join(config.todoDir, item.file), () => attachImage(config, item, path, caption, source));
+
 async function dispatch(config: Config, host: Host, caller: string, labels: Labels, input: z.infer<typeof dispatchInput>) {
   const { project, line, nth, to, provider } = input;
   checkProject(labels, project);
@@ -58,7 +65,7 @@ async function dispatch(config: Config, host: Host, caller: string, labels: Labe
   let wrote = false;
   let warning: string | undefined;
   try {
-    wrote = await assignAgent(config, item, line, id);
+    wrote = await recordAgent(config, item, line, id);
     if (!wrote) warning = "事项行已变化，请核对并补记 agent ID";
   } catch (error) {
     warning = String(error);
@@ -143,7 +150,7 @@ export function registerLeader(server: PluginServerContext, config: () => Promis
           if (image) {
             const current = await config();
             const item = findItem(loadItems(current), image.line, image.nth, project, current.lang);
-            await attachImage(current, item, image.path, image.caption, agent.id);
+            await recordImage(current, item, image.path, image.caption, agent.id);
           }
           await host.send(owner, `[docket 汇报 from ${agent.id}] ${message}`);
           return { text: `已汇报给 ${owner}` };

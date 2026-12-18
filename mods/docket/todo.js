@@ -308,13 +308,26 @@ function flip(l, today) {
 }
 export const toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => flip(l, today));
 
-// 批量验收的快照，在第一次点击时对单个文件的事项取。有 id 按 id 认；没有 id 的记下同父同名的整组原行和它在组里的序号，
-// 确认时整组原样未变才认，同名项被插入、删除或重排都放弃（算进 skipped，提示重新确认）。
-const sameName = (items, x) => items.filter((it) => it.parent === x.parent && it.title === x.title);
+// 批量验收的快照，在第一次点击时对单个文件的事项取。有 id 按 id 认；没有 id 的按“归属 + 标题”分组，
+// 记下整组原行和它在组里的序号，确认时整组原样未变才认，同名项被插入、删除或重排都放弃（算进 skipped，提示重新确认）。
+// 归属区分同名父项：父项有 id 用 id，否则用父项的归属加父项原行（一直追到有 id 的祖先或顶层）。
+function owners(items) {
+  const stack = [];
+  return items.map((it) => {
+    while (stack.length && stack.at(-1).it.indent >= it.indent) stack.pop();
+    const p = stack.at(-1);
+    const owner = p ? (p.it.id ? `id:${p.it.id}` : `${p.owner}\n${p.it.line}`) : "";
+    stack.push({ it, owner });
+    return owner;
+  });
+}
+const groupOf = (items, own, owner, title) => items.filter((it, i) => own[i] === owner && it.title === title);
 export function acceptSnapshot(items) {
-  return items.filter((it) => !it.done && it.flags.includes(tags.acceptance)).map((it) => {
-    const group = sameName(items, it);
-    return { id: it.id, parent: it.parent, title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) };
+  const own = owners(items);
+  return items.flatMap((it, i) => {
+    if (it.done || !it.flags.includes(tags.acceptance)) return [];
+    const group = groupOf(items, own, own[i], it.title);
+    return [{ id: it.id, owner: own[i], title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) }];
   });
 }
 
@@ -322,12 +335,13 @@ export function acceptSnapshot(items) {
 // 一次遍历改行，返回新文本、实际勾上的标题（文件顺序）和认不出的快照条数。
 export function acceptMany(text, file, snapshot, today) {
   const items = parseFile(file, text);
+  const own = owners(items);
   const lines = (text ?? "").split("\n");
   const rows = new Map();
   let skipped = 0;
   for (const s of snapshot) {
     const byId = s.id && items.filter((it) => it.id === s.id);
-    const group = !s.id && sameName(items, s);
+    const group = !s.id && groupOf(items, own, s.owner, s.title);
     const it = byId ? (byId.length === 1 ? byId[0] : null)
       : group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
     if (!it) { skipped++; continue; }

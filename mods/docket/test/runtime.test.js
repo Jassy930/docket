@@ -826,9 +826,14 @@ test("“全部通过”确认态：超时、离开项目页、分组消失或�
   panel.wake = wakeMessages("zh", "guide");
   panel.filter = "project";
   const cx = { notify() {}, timer: { after: (_ms, f) => timers.push(f) } };
-  panel.edit = (_cx, file, f, done) => {
+  // 和 Panel.edit 一样：缓存过期时第一轮写入冲突，按磁盘上的新内容重算一次。
+  let disk = null;
+  panel.edit = (_cx, file, f, done, unchanged) => {
+    if (disk !== null) { f(panel.files.get(file)); panel.files.set(file, disk); disk = null; }
     const next = f(panel.files.get(file));
-    if (next !== panel.files.get(file)) { panel.files.set(file, next); done?.(cx); }
+    if (next === panel.files.get(file)) return unchanged?.(cx);
+    panel.files.set(file, next);
+    done?.(cx);
   };
   panel.notifyOwner = (_cx, it, msg) => sent.push([it.group, msg]);
   const v1 = "- [ ] 回归 #待验收 agent:t1\n- [ ] 补文档 #待验收\n";
@@ -866,4 +871,17 @@ test("“全部通过”确认态：超时、离开项目页、分组消失或�
   expect(sent).toEqual([["demo", panel.wake.acceptMany(["补文档"])]]);
   expect(notices).toEqual([panel.ui.acceptStale(1)]);
   expect(panel.bulk).toBe(null);
+
+  // 跳过提示按最终那一轮：缓存里还是首击时的内容，磁盘上已插入同名项；全部跳过时提示、不唤醒。
+  arm();
+  disk = v2;
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(panel.files.get("demo.md")).toBe(v2.replace("- [ ] 补文档 #待验收", `- [x] 补文档 done:${ymd(new Date())}`));
+  expect(notices).toEqual([panel.ui.acceptStale(1), panel.ui.acceptStale(1)]);
+  expect(sent).toHaveLength(2);
+  arm("- [ ] 回归 #待验收 agent:t1\n");
+  panel.files.set("demo.md", "- [ ] 回归 #待验收 agent:t2\n- [ ] 回归 #待验收 agent:t1\n");
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(notices).toHaveLength(3);
+  expect(sent).toHaveLength(2);
 });

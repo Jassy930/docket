@@ -5,13 +5,13 @@ import type { acceptProject, actOnItem } from "../shared/items";
 import { reportTool, type createHost } from "./host";
 import { acceptMany, answerDecision, dispatchTask, findItem, loadConfig, parseFile, ui, wakeMessages, writeItem, ymd } from "./generated/core.js";
 
-// 同一事项文件的读、核对、写入在本进程内排队执行，避免面板（全屏列表、工作区面板）和 leader 工具互相覆盖。
-// 通知放在队列外。独立编辑器的修改仍靠写入前重读比对兜底。
-// ponytail: 队列表不清理，条目数以事项文件数为上限。
+// 同一事项文件的读、核对、写入在本进程内排队执行：面板（全屏列表、工作区面板）操作、leader 工具、派发写回、
+// 附图登记和归档都走这里，避免互相覆盖。派发和发消息放在队列外。独立编辑器的修改仍靠写入前重读比对兜底。
 const queues = new Map<string, Promise<unknown>>();
 export function serial<T>(path: string, task: () => Promise<T>): Promise<T> {
   const run = (queues.get(path) ?? Promise.resolve()).catch(() => {}).then(task);
   queues.set(path, run);
+  void run.catch(() => {}).then(() => { if (queues.get(path) === run) queues.delete(path); });
   return run;
 }
 
