@@ -33,7 +33,7 @@ export const item = z.object({
 export type Item = z.infer<typeof item>;
 
 // 批量验收的首击快照条目（todo.js 的 acceptSnapshot）。
-const snapshot = z.array(z.object({
+export const snapshot = z.array(z.object({
   id: z.string().nullable(), owner: z.string().nullable(), title: z.string(),
   occurrence: z.number().int().nonnegative(), lines: z.array(z.string()),
 }));

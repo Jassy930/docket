@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse, ymd } from "../todo.js";
+import { acceptFiles, parse, ymd } from "../todo.js";
 import { installedAgents, refreshAgentCache } from "../agents.js";
 import { protocol, wakeMessages } from "../i18n.js";
 import manifest from "../mod.json";
@@ -584,9 +584,9 @@ test("归档位于自定义目录的项目子目录，cleanup dry-run 从相同�
   expect(JSON.parse(result.out)).toMatchObject({ dryRun: true, closed: [], unmatched: ["sample-decoy"] });
 });
 
-async function testPanel(host = {}) {
-  mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null }));
-  mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null, ScrollHandle: null }));
+async function testPanel(host = {}, ui = {}) {
+  mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null, ...ui }));
+  mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null, ScrollHandle: null, ...ui }));
   mock.module("herdr", () => ({
     theme: null, appHome: null, window: null, knownAgents: null, readTextFile: null, writeTextFile: null,
     watchFolder: null, checking: () => false, notify: null, setBadge: null, props: null, closeOverlay: null,
@@ -898,4 +898,117 @@ test("“全部通过”确认态：超时、离开项目页、分组消失或�
   expect(writes).toEqual([]);
   expect(sent).toHaveLength(2);
   expect(notices.at(-1)).toBe(panel.ui.acceptStale(1));
+});
+
+test("进展页的“全部通过”复用侧栏的确认态：按项目卡片筛选、项目消失或无候选时取消，确认只写一次、只发一条汇总", async () => {
+  const sent = [], timers = [], writes = [];
+  const panel = await testPanel({ notify() {} });
+  panel.setLanguage("zh");
+  panel.wake = wakeMessages("zh", "guide");
+  panel.board = true;
+  panel.filter = "pending"; // 进展页实例沿用侧栏保存的页签，不能因此取消确认
+  const cx = { notify() {}, timer: { after: (_ms, f) => timers.push(f) } };
+  panel.edit = (_cx, file, f, done, unchanged) => {
+    const next = f(panel.files.get(file));
+    if (next === panel.files.get(file)) return unchanged?.(cx);
+    panel.files.set(file, next);
+    writes.push(file);
+    done(cx);
+  };
+  panel.notifyOwner = (_cx, it, msg) => sent.push([it.group, msg]);
+  const demo = "- [ ] 发布\n  - [ ] 回归 #待验收\n- [ ] 补文档 #待验收\n";
+  const other = "- [ ] 其他 #待验收\n";
+  const arm = () => {
+    panel.files = new Map([["demo.md", demo], ["other.md", other]]);
+    panel.acceptAll(cx, "demo.md", "demo");
+    return panel.bulk;
+  };
+  // 进展页每次渲染调用 keepBulk(acceptFiles(全部事项, 卡片筛选))。
+  const render = (pick) => panel.keepBulk(acceptFiles(panel.items(), pick));
+
+  const armed = arm();
+  render(undefined);
+  render("demo");
+  expect(panel.bulk).toBe(armed);
+  render("other");
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  panel.files.set("demo.md", demo.replaceAll(" #待验收", ""));
+  render(undefined);
+  expect(panel.bulk).toBe(null);
+  arm();
+  panel.files.delete("demo.md");
+  render(undefined);
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  panel.keepBulk(); // 侧栏的默认算法：不在“项目”页签就取消
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  render("demo");
+  panel.acceptAll(cx, "demo.md", "demo");
+  const today = ymd(new Date());
+  expect(panel.files.get("demo.md")).toBe(`- [ ] 发布\n  - [x] 回归 done:${today}\n- [x] 补文档 done:${today}\n`);
+  expect(panel.files.get("other.md")).toBe(other);
+  expect(writes).toEqual(["demo.md"]);
+  expect(sent).toEqual([["demo", panel.wake.acceptMany(["回归", "补文档"])]]);
+  expect(panel.bulk).toBe(null);
+});
+
+// 能链式调用的替身元素：记下每个 id()，when 条件成立时照常展开，用来看一次渲染里出现了哪些行。
+function fakeElements() {
+  const ids = [];
+  const el = new Proxy(() => {}, {
+    get: (_t, k) => typeof k === "symbol" || k === "then" ? undefined : (...args) => {
+      if (k === "id") ids.push(args[0]);
+      if (k === "when" && args[0]) args[1](el);
+      return el;
+    },
+    apply: () => el,
+  });
+  const make = () => el;
+  return { ids, el, ui: { div: make, image: make, v_flex: make, h_flex: make, ScrollHandle: { new: make }, Input: { new: make }, InputState: { new: make } } };
+}
+const fakeHost = { spaces: () => [], agents: () => [], shared: () => null, setShared() {}, focused: () => null, props: () => null,
+  checking: () => false, run() {} };
+const theme = new Proxy({}, { get: () => "#000" });
+// 测试里不跑 init，补上渲染要读的字段。
+async function renderablePanel() {
+  const { ids, el, ui } = fakeElements();
+  const panel = await testPanel(fakeHost, ui);
+  Object.assign(panel, { ages: new Map(), agePending: new Set(), busy: new Set(), processOpen: new Set(), expandedProjects: new Set(),
+    picking: null, today: ymd(new Date()), config: { configured: true, policy: {} }, input: el, note: el, cmt: el });
+  panel.setLanguage("zh");
+  return { ids, panel };
+}
+
+test("进展页左表列出已完成父项下仍在等验收的子项，和“全部通过”的范围一致", async () => {
+  const { ids, panel } = await renderablePanel();
+  panel.board = true;
+  panel.files = new Map([["demo.md", "- [x] 发布 done:2030-01-01\n  - [ ] 回归 #待验收\n  - [ ] 补文档 #待验收\n  - [ ] 普通子项\n- [ ] 其他\n"]]);
+  const { renderProjects } = await import("../projects.js");
+  renderProjects(panel, theme);
+  expect(ids.filter((id) => String(id).startsWith("row-"))).toEqual(["row-4", "row-1", "row-2"]);
+  expect(ids).toContain("acc-all-demo.md");
+});
+
+test("侧栏一次渲染只解析一次事项，确认态仍按“项目”页签判断", async () => {
+  const { panel } = await renderablePanel();
+  panel.files = new Map([["demo.md", "- [ ] 回归 #待验收\n"]]);
+  let reads = 0;
+  const items = panel.items.bind(panel);
+  panel.items = () => { reads++; return items(); };
+  panel.filter = "project";
+  panel.bulk = { file: "demo.md", snapshot: [] };
+  panel.renderPanel(theme);
+  expect(reads).toBe(1);
+  expect(panel.bulk?.file).toBe("demo.md");
+  panel.filter = "recent";
+  panel.renderPanel(theme);
+  expect(panel.bulk).toBe(null);
+  reads = 0;
+  panel.renderPanel(theme);
+  expect(reads).toBe(1);
 });

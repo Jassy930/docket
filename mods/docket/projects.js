@@ -6,6 +6,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { run, spaces, agents, focused, shared, setShared, props, appHome, exec, notify, window as hostWindow } from "herdr";
 import {
   slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, projectJump, attachmentDir, summary, timeline,
+  acceptFiles,
 } from "./todo.js";
 
 // Segment colors follow the same order as the state icons.
@@ -84,6 +85,7 @@ export function renderProjects(v, t) {
   const keys = [...groups.keys()].filter(k => groups.get(k).some(i => !m.all[i].done || i === sel))
     .sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
   const pick = keys.includes(v.projectPick) ? v.projectPick : undefined;
+  v.keepBulk(acceptFiles(m.all, pick));
   // 悬停：那一行的全部上游和下游，其余的淡化。
   const hov = v.hovered ? m.all.findIndex((it) => keyOf(it) === v.hovered) : -1;
   // 只有存在上下游时才高亮和淡化；没有依赖的事项悬停时什么都不变。
@@ -152,13 +154,17 @@ function projectList(v, t, k, idx, m, sel) {
     for (let c = i + 1; c < m.all.length && m.all[c].indent > m.all[i].indent; c++) if (!m.all[c].done) kids.push(c);
     return [i, ...kids];
   });
+  // 已完成父项下仍在等验收的子项也列出来，左表能看到“全部通过”会勾的每一条。
+  for (const i of idx) if (!m.all[i].done && m.all[i].flags.includes(tags.acceptance) && !rows.includes(i)) rows.push(i);
   if (idx.includes(sel) && !rows.includes(sel)) rows.push(sel);
+  const review = idx.filter((i) => !m.all[i].done && m.all[i].flags.includes(tags.acceptance)).length;
   const header = h_flex().mt(12).px(8).pb(4).gap(8).items_center()
       .child(div().id(`pl-${k ?? "-"}`).font_semibold().text_color(sp?.active ? t.accent : t.foreground)
         .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.text_color(t.accent)).tooltip(v.ui.switchSpace)
           .on_click(() => run("space.select", { id: sp.id })))
         .child(k ?? v.ui.noSpace))
-      .child(div().text_size(11.5).text_color(t.dim).child(legendOf(v, counted(idx, m))));
+      .child(div().text_size(11.5).text_color(t.dim).child(legendOf(v, counted(idx, m))))
+      .when(review > 0, (el) => el.child(div().flex_1()).child(v.acceptAllButton(t, m.all[idx[0]].file, k, review)));
   const footer = doneTops && div().px(8).pt(2).text_size(11.5).text_color(t.dim).child(v.ui.doneCount(doneTops));
   return { header, rows, footer };
 }

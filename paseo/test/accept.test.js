@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { acceptSnapshot, loadConfig, parseFile } from "../server/generated/core.js";
 import { acceptItems, runAction } from "../server/actions";
 import { recordAgent, recordImage } from "../server/leader";
-import { readGroups } from "../server/items";
+import { readGroups, readItemFiles } from "../server/items";
+import { buildProjects } from "../server/projects";
 import { keepArmed } from "../shared/items";
 
 let root, config, sent, host;
@@ -124,4 +125,24 @@ test("附图登记与批量验收按文件串行，附图引用和勾选都保�
     if (previous === undefined) delete process.env.HERDR_APP_HOME;
     else process.env.HERDR_APP_HOME = previous;
   }
+});
+
+test("项目进展页用 project-progress 的快照：按卡片筛掉或项目消失时确认作废，确认按快照勾选并只发一条汇总", async () => {
+  writeFileSync(join(config.todoDir, "other.md"), "- [ ] 别处 #待验收");
+  const { projects } = buildProjects(await readItemFiles(config), new Map());
+  const demo = projects.find(p => p.file === "demo.md");
+  expect(demo.accept.map(s => s.title)).toEqual(["子项", "其他"]);
+  // 客户端 useAcceptAll 用当前显示的项目调用 keepArmed。
+  const armed = { host: "h1", dir: config.todoDir, revision: "r1", file: "demo.md", snapshot: demo.accept };
+  const shown = list => ({ host: "h1", revision: "r1", filter: "project", data: { dir: config.todoDir, views: { project: list } } });
+  expect(keepArmed(armed, shown(projects))).toBe(true);
+  expect(keepArmed(armed, shown(projects.filter(p => p.file === "demo.md")))).toBe(true);
+  expect(keepArmed(armed, shown(projects.filter(p => p.file === "other.md")))).toBe(false);
+  expect(keepArmed(armed, shown([]))).toBe(false); // 窄屏只显示详情时
+  writeFileSync(join(config.todoDir, "demo.md"), text + "\n- [ ] 快照后新增 #待验收");
+  const out = await acceptItems(config, host, { dir: armed.dir, file: armed.file, snapshot: armed.snapshot }, "2030-02-03");
+  expect(out.accepted).toEqual(["子项", "其他"]);
+  expect(read()).toContain("- [ ] 快照后新增 #待验收");
+  expect(readFileSync(join(config.todoDir, "other.md"), "utf8")).toBe("- [ ] 别处 #待验收");
+  expect(sent).toHaveLength(1);
 });
