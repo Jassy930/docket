@@ -884,4 +884,18 @@ test("“全部通过”确认态：超时、离开项目页、分组消失或�
   panel.acceptAll(cx, "demo.md", "demo");
   expect(notices).toHaveLength(3);
   expect(sent).toHaveLength(2);
+
+  // 两个无 id、原行相同的父项（只靠详情区分），确认前子项从 Mac 挪到 Linux 下：勾 0 项、写 0 次、唤醒 0 次。
+  const macLinux = "- [ ] 发布\n  Mac 版\n  - [ ] 回归 #待验收\n- [ ] 发布\n  Linux 版\n";
+  const moved = "- [ ] 发布\n  Mac 版\n- [ ] 发布\n  Linux 版\n  - [ ] 回归 #待验收\n";
+  const writes = [];
+  const edit = panel.edit;
+  panel.edit = (c, file, f, done, unchanged) => edit(c, file, f, (c) => { writes.push(file); done(c); }, unchanged);
+  arm(macLinux);
+  panel.files.set("demo.md", moved);
+  panel.acceptAll(cx, "demo.md", "demo");
+  expect(panel.files.get("demo.md")).toBe(moved);
+  expect(writes).toEqual([]);
+  expect(sent).toHaveLength(2);
+  expect(notices.at(-1)).toBe(panel.ui.acceptStale(1));
 });

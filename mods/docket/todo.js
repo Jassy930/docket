@@ -311,15 +311,20 @@ export const toggle = (text, line, nth = 0, today = null) => replaceLine(text, l
 // 批量验收的快照，在第一次点击时对单个文件的事项取。有 id 按 id 认；没有 id 的按“归属 + 标题”分组，
 // 记下整组原行和它在组里的序号，确认时整组原样未变才认，同名项被插入、删除或重排都放弃（算进 skipped，提示重新确认）。
 // 归属区分同名父项：父项有 id 用 id，否则用父项的归属加父项原行（一直追到有 id 的祖先或顶层）。
+// 同一个归属对应不止一个父块（无 id、祖先和原行都相同）时认不出子项属于哪一块，归属记为 null，这类子项总是跳过，留给单项验收。
 function owners(items) {
-  const stack = [];
-  return items.map((it) => {
+  const stack = [], paths = [];
+  const own = items.map((it) => {
     while (stack.length && stack.at(-1).it.indent >= it.indent) stack.pop();
-    const p = stack.at(-1);
-    const owner = p ? (p.it.id ? `id:${p.it.id}` : `${p.owner}\n${p.it.line}`) : "";
-    stack.push({ it, owner });
+    const owner = stack.at(-1)?.path ?? "";
+    const path = it.id ? `id:${it.id}` : `${owner}\n${it.line}`;
+    stack.push({ it, path });
+    paths.push(path);
     return owner;
   });
+  const blocks = new Map();
+  for (const path of paths) blocks.set(path, (blocks.get(path) ?? 0) + 1);
+  return own.map((owner) => owner && blocks.get(owner) > 1 ? null : owner);
 }
 const groupOf = (items, own, owner, title) => items.filter((it, i) => own[i] === owner && it.title === title);
 export function acceptSnapshot(items) {
@@ -341,9 +346,9 @@ export function acceptMany(text, file, snapshot, today) {
   let skipped = 0;
   for (const s of snapshot) {
     const byId = s.id && items.filter((it) => it.id === s.id);
-    const group = !s.id && groupOf(items, own, s.owner, s.title);
+    const group = !s.id && s.owner !== null && groupOf(items, own, s.owner, s.title);
     const it = byId ? (byId.length === 1 ? byId[0] : null)
-      : group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
+      : group && group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
     if (!it) { skipped++; continue; }
     if (it.done || !it.flags.includes(tags.acceptance)) continue;
     rows.set(locate(lines, it.line, it.nth), it.title); // 先全部定位、后改行，相同整行的 nth 不会错位

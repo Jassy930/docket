@@ -770,16 +770,21 @@ function flip(l, today) {
 }
 var toggle = (text, line, nth = 0, today = null) => replaceLine(text, line, nth, (l) => flip(l, today));
 function owners(items) {
-  const stack = [];
-  return items.map((it) => {
+  const stack = [], paths = [];
+  const own = items.map((it) => {
     while (stack.length && stack.at(-1).it.indent >= it.indent)
       stack.pop();
-    const p = stack.at(-1);
-    const owner = p ? p.it.id ? `id:${p.it.id}` : `${p.owner}
-${p.it.line}` : "";
-    stack.push({ it, owner });
+    const owner = stack.at(-1)?.path ?? "";
+    const path = it.id ? `id:${it.id}` : `${owner}
+${it.line}`;
+    stack.push({ it, path });
+    paths.push(path);
     return owner;
   });
+  const blocks = new Map;
+  for (const path of paths)
+    blocks.set(path, (blocks.get(path) ?? 0) + 1);
+  return own.map((owner) => owner && blocks.get(owner) > 1 ? null : owner);
 }
 var groupOf = (items, own, owner, title) => items.filter((it, i) => own[i] === owner && it.title === title);
 function acceptSnapshot(items) {
@@ -800,8 +805,8 @@ function acceptMany(text, file, snapshot, today) {
   let skipped = 0;
   for (const s of snapshot) {
     const byId = s.id && items.filter((it2) => it2.id === s.id);
-    const group = !s.id && groupOf(items, own, s.owner, s.title);
-    const it = byId ? byId.length === 1 ? byId[0] : null : group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
+    const group = !s.id && s.owner !== null && groupOf(items, own, s.owner, s.title);
+    const it = byId ? byId.length === 1 ? byId[0] : null : group && group.length === s.lines.length && group.every((x, k) => x.line === s.lines[k]) ? group[s.occurrence] : null;
     if (!it) {
       skipped++;
       continue;

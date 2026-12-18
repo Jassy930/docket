@@ -391,3 +391,21 @@ test("批量验收不跨同名父项勾子项：父项有 id 按 id 归属，没
   const twinsSwapped = ["- [ ] 发布", "  - [ ] 回归", "- [ ] 发布", "  - [ ] 回归 #待验收"].join("\n");
   expect(accept(twinsSwapped, snap(twins))).toEqual({ text: twinsSwapped, titles: [], skipped: 1 });
 });
+
+// 复核报告的例子：两个无 id、原行相同的父项，只靠详情区分。
+const macLinux = ["- [ ] 发布", "  Mac 版", "  - [ ] 回归 #待验收", "- [ ] 发布", "  Linux 版"].join("\n");
+const macLinuxMoved = ["- [ ] 发布", "  Mac 版", "- [ ] 发布", "  Linux 版", "  - [ ] 回归 #待验收"].join("\n");
+
+test("同一归属对应多个相同父块时，子项挪到另一块下不会被勾", () => {
+  expect(accept(macLinuxMoved, snap(macLinux))).toEqual({ text: macLinuxMoved, titles: [], skipped: 1 });
+});
+
+test("文件未变但有两个相同的无 id 父块时，这类子项跳过、其他项照常勾", () => {
+  const text = ["- [ ] 发布", "  - [ ] 回归 #待验收", "- [ ] 发布", "  - [ ] 打包 #待验收",
+    "- [ ] 独立项 #待验收", "- [ ] 收尾", "  - [ ] 归档 #待验收"].join("\n");
+  const { text: out, titles, skipped } = accept(text, snap(text));
+  expect(titles).toEqual(["独立项", "归档"]);
+  expect(skipped).toBe(2);
+  expect(out).toBe(text.replace("独立项 #待验收", "独立项 done:2030-02-03").replace("- [ ] 独立项", "- [x] 独立项")
+    .replace("  - [ ] 归档 #待验收", "  - [x] 归档 done:2030-02-03"));
+});

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acceptSnapshot, loadConfig, parseFile } from "../server/generated/core.js";
@@ -73,6 +73,20 @@ test("同名父项下的同名子项归属变了就不勾、不发通知", async
     { dir: config.todoDir, file: "demo.md", snapshot: acceptSnapshot(parseFile("demo.md", before)) }, "2030-02-03");
   expect(out).toMatchObject({ accepted: [], skipped: 1 });
   expect(read()).toBe(moved);
+  expect(sent).toEqual([]);
+});
+
+test("两个无 id、原行相同的父项之间挪动子项时不勾、不写、不发通知", async () => {
+  const before = ["- [ ] 发布", "  Mac 版", "  - [ ] 回归 #待验收", "- [ ] 发布", "  Linux 版"].join("\n");
+  const moved = ["- [ ] 发布", "  Mac 版", "- [ ] 发布", "  Linux 版", "  - [ ] 回归 #待验收"].join("\n");
+  writeFileSync(join(config.todoDir, "demo.md"), before);
+  const { views } = await readGroups(config, {});
+  writeFileSync(join(config.todoDir, "demo.md"), moved);
+  const mtime = statSync(join(config.todoDir, "demo.md")).mtimeMs;
+  const out = await acceptItems(config, host, { dir: config.todoDir, file: "demo.md", snapshot: views.project[0].accept }, "2030-02-03");
+  expect(out).toMatchObject({ accepted: [], skipped: 1 });
+  expect(read()).toBe(moved);
+  expect(statSync(join(config.todoDir, "demo.md")).mtimeMs).toBe(mtime);
   expect(sent).toEqual([]);
 });
 
