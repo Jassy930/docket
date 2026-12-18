@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse, ymd } from "../todo.js";
+import { acceptFiles, parse, ymd } from "../todo.js";
 import { installedAgents, refreshAgentCache } from "../agents.js";
 import { protocol, wakeMessages } from "../i18n.js";
 import manifest from "../mod.json";
@@ -898,4 +898,61 @@ test("“全部通过”确认态：超时、离开项目页、分组消失或�
   expect(writes).toEqual([]);
   expect(sent).toHaveLength(2);
   expect(notices.at(-1)).toBe(panel.ui.acceptStale(1));
+});
+
+test("进展页的“全部通过”复用侧栏的确认态：按项目卡片筛选、项目消失或无候选时取消，确认只写一次、只发一条汇总", async () => {
+  const sent = [], timers = [], writes = [];
+  const panel = await testPanel({ notify() {} });
+  panel.setLanguage("zh");
+  panel.wake = wakeMessages("zh", "guide");
+  panel.board = true;
+  panel.filter = "pending"; // 进展页实例沿用侧栏保存的页签，不能因此取消确认
+  const cx = { notify() {}, timer: { after: (_ms, f) => timers.push(f) } };
+  panel.edit = (_cx, file, f, done, unchanged) => {
+    const next = f(panel.files.get(file));
+    if (next === panel.files.get(file)) return unchanged?.(cx);
+    panel.files.set(file, next);
+    writes.push(file);
+    done(cx);
+  };
+  panel.notifyOwner = (_cx, it, msg) => sent.push([it.group, msg]);
+  const demo = "- [ ] 发布\n  - [ ] 回归 #待验收\n- [ ] 补文档 #待验收\n";
+  const other = "- [ ] 其他 #待验收\n";
+  const arm = () => {
+    panel.files = new Map([["demo.md", demo], ["other.md", other]]);
+    panel.acceptAll(cx, "demo.md", "demo");
+    return panel.bulk;
+  };
+  // 进展页每次渲染调用 keepBulk(acceptFiles(全部事项, 卡片筛选))。
+  const render = (pick) => panel.keepBulk(acceptFiles(panel.items(), pick));
+
+  const armed = arm();
+  render(undefined);
+  render("demo");
+  expect(panel.bulk).toBe(armed);
+  render("other");
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  panel.files.set("demo.md", demo.replaceAll(" #待验收", ""));
+  render(undefined);
+  expect(panel.bulk).toBe(null);
+  arm();
+  panel.files.delete("demo.md");
+  render(undefined);
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  panel.keepBulk(); // 侧栏的默认算法：不在“项目”页签就取消
+  expect(panel.bulk).toBe(null);
+
+  arm();
+  render("demo");
+  panel.acceptAll(cx, "demo.md", "demo");
+  const today = ymd(new Date());
+  expect(panel.files.get("demo.md")).toBe(`- [ ] 发布\n  - [x] 回归 done:${today}\n- [x] 补文档 done:${today}\n`);
+  expect(panel.files.get("other.md")).toBe(other);
+  expect(writes).toEqual(["demo.md"]);
+  expect(sent).toEqual([["demo", panel.wake.acceptMany(["回归", "补文档"])]]);
+  expect(panel.bulk).toBe(null);
 });

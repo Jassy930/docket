@@ -6,6 +6,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { actOnItem, type ActionInput, itemsChanged } from "../shared/items";
 import { type Project, type ProgressItem, projectProgress } from "../shared/projects";
 import { type Colors, ProjectDetail, StateIcon, stateStyle } from "./project-detail";
+import { useAcceptAll } from "./accept-all";
 
 function ProjectCard({ project, selected, onPress, colors }: { project: Project; selected: boolean; onPress: () => void; colors: Colors }) {
   return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
@@ -78,12 +79,16 @@ export function ProjectsScreen({ host, params, layout: { compact }, theme: { col
   const picked = projects.find(p => p.file === projectFile);
   const visible = picked ? [picked] : projects;
   const select = (item: ProgressItem) => { setReveal(undefined); setSelection(item.key); setDetailOpen(true); };
+  // 详情页单独占满屏时（窄屏）左表不显示，按钮也不在。
+  const acceptAll = useAcceptAll({ host: host.id, revision, dir: data?.dir, shown: compact && detailOpen ? [] : visible,
+    colors, busy: mutation.isPending, refetch: () => void query.refetch() });
   const muted = { color: colors.foregroundMuted };
   const cards = projects.map(project => <ProjectCard key={project.file} project={project} selected={project === picked}
     colors={colors} onPress={() => setProject(project === picked ? null : project.file)} />);
   return <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
     {changes.status === "error" && <Text style={{ color: colors.statusDanger }}>自动刷新失败 · {changes.error.message}</Text>}
     {mutation.isError && <Text selectable style={{ color: colors.statusDanger, padding: 8 }}>{mutation.error.message}</Text>}
+    <View style={{ paddingHorizontal: 8 }}>{acceptAll.receipt}</View>
     {query.isError ? <Pressable onPress={() => query.refetch()} accessibilityRole="button" style={{ padding: 12 }}>
       <Text style={{ color: colors.statusDanger }}>{query.error.message} · 重试</Text>
     </Pressable> : !data || !projects.length ? <Text style={{ ...muted, padding: 16 }}>{data ? "没有未完成的项目。" : "正在读取项目…"}</Text>
@@ -97,8 +102,11 @@ export function ProjectsScreen({ host, params, layout: { compact }, theme: { col
               const index = selected?.file === p.file ? data.items.indexOf(selected) : -1;
               const rows = index >= 0 && !p.rows.includes(index) ? [...p.rows, index] : p.rows;
               return [
-                <Text key={`project:${p.file}`} accessibilityRole="header" style={{ color: colors.foreground,
-                  fontWeight: "600", marginTop: p === visible[0] ? 0 : 14, marginBottom: 5 }}>{p.name}</Text>,
+                <View key={`project:${p.file}`} style={{ flexDirection: "row", alignItems: "center", gap: 8,
+                  marginTop: p === visible[0] ? 0 : 14, marginBottom: 5 }}>
+                  <Text accessibilityRole="header" style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>{p.name}</Text>
+                  {acceptAll.button(p.file, p.accept)}
+                </View>,
                 ...rows.map(i => {
                   const item = data.items[i];
                   const row = <TaskRow key={item.key} item={item} items={data.items} selected={item === selected}
@@ -118,7 +126,7 @@ export function ProjectsScreen({ host, params, layout: { compact }, theme: { col
             borderLeftWidth: compact ? 0 : 1, borderColor: colors.border }} contentContainerStyle={{ padding: 16, gap: 14 }}>
             {compact && <Pressable accessibilityRole="button" onPress={() => setDetailOpen(false)}><Text style={{ color: colors.accent }}>‹ 返回项目进展</Text></Pressable>}
             {selected ? <ProjectDetail scope={[host.id, revision]} item={selected} items={data.items} colors={colors} select={select}
-              dir={data.dir} compact={compact} busy={mutation.isPending}
+              dir={data.dir} compact={compact} busy={mutation.isPending || acceptAll.pending}
               submit={(input, onWritten) => mutation.mutate(input, { onSuccess: onWritten })} />
               : <Text style={muted}>{selection ? "选中的事项已移出清单。" : "选择一条事项查看详情。"}</Text>}
           </ScrollView>}

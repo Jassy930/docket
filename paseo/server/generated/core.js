@@ -796,6 +796,7 @@ function acceptSnapshot(items) {
     return [{ id: it.id, owner: own[i], title: it.title, occurrence: group.indexOf(it), lines: group.map((x) => x.line) }];
   });
 }
+var acceptFiles = (items, pick) => new Set(items.filter((it) => !it.done && it.flags.includes(tags.acceptance) && (pick === undefined || it.group === pick)).map((it) => it.file));
 function acceptMany(text, file, snapshot, today) {
   const items = parseFile(file, text);
   const own = owners(items);
@@ -1310,5 +1311,6 @@ export {
   add,
   acceptSnapshot,
   acceptMany,
+  acceptFiles,
   FLAGS
 };

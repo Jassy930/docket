@@ -2,7 +2,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { type ProgressState, states } from "../shared/projects";
 import { displayItem, readItemFiles } from "./items";
 import { createHost } from "./host";
-import { depGraph, effectiveStates, progressState, reach, subProgress, unmetDeps } from "./generated/core.js";
+import { acceptSnapshot, depGraph, effectiveStates, progressState, reach, subProgress, unmetDeps } from "./generated/core.js";
 
 const needsAttention = (state: ProgressState, flags: string[]) =>
   state === "blocked" || state === "review" || flags.includes("待确认");
@@ -55,7 +55,7 @@ export function buildProjects({ groups, today, lang }: Awaited<ReturnType<typeof
     const rows = roots.filter(i => !items[i].done).sort((a, b) => priority(a) - priority(b))
       .flatMap(i => [i, ...items[i].children.filter(k => !items[k].done)]);
     return { file, name: parsed[0]?.group ?? "收件箱", total: parsed.length, done, open: parsed.length - done,
-      segments, rows, doneRoots: roots.filter(i => items[i].done).length };
+      segments, rows, doneRoots: roots.filter(i => items[i].done).length, accept: acceptSnapshot(parsed) };
   }).filter(project => project.total > 0);
 
   const first = items.find(item => !item.done && needsAttention(item.own, item.flags))

@@ -336,6 +336,10 @@ export function acceptSnapshot(items) {
   });
 }
 
+// 显示“全部通过”的项目文件：有未勾选的验收候选；pick 不是 undefined 时只算这一个项目（进展页按项目卡片筛选后）。
+export const acceptFiles = (items, pick) => new Set(items.filter((it) => !it.done && it.flags.includes(tags.acceptance)
+  && (pick === undefined || it.group === pick)).map((it) => it.file));
+
 // 按项目批量验收：只勾快照里认得出、仍带验收标签且未完成的事项，子事项照勾，不连带父项。
 // 一次遍历改行，返回新文本、实际勾上的标题（文件顺序）和认不出的快照条数。
 export function acceptMany(text, file, snapshot, today) {

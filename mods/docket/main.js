@@ -7,7 +7,7 @@ import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
   props, setShared, closeOverlay, focused, spaces, agents, run, exec, hc,
 } from "herdr";
-import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
+import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, acceptFiles, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
@@ -482,11 +482,20 @@ export default class Todo extends View {
     else run("tab.new", { mod: MOD_NAME, props: { view: "projects", ...(key && { jump: key }) }, name: this.ui.projects });
   }
 
-  // 离开项目页、分组消失或分组里已没有验收候选时，取消“确认通过”（触屏切页不一定有移开事件）。
-  keepBulk() {
-    const file = this.bulk?.file;
-    if (file && (this.filter !== "project" || !this.items().some((it) => it.file === file && !it.done && it.flags.includes(tags.acceptance))))
-      this.bulk = null;
+  // files：当前视图里显示着“全部通过”的项目文件，默认按侧栏算（只有“项目”页签显示）；进展页传自己的。
+  // 确认态所在项目不在其中（离开该视图、项目被筛掉或消失、已无验收候选）就取消“确认通过”（触屏切页不一定有移开事件）。
+  keepBulk(files = this.filter === "project" ? acceptFiles(this.items()) : new Set()) {
+    if (this.bulk && !files.has(this.bulk.file)) this.bulk = null;
+  }
+
+  // “全部通过 N / 确认通过 N 项”按钮，侧栏的项目分组标题和进展页左表的项目标题共用。点击不冒泡到标题行（切 space、选中）。
+  acceptAllButton(t, file, group, review) {
+    const armed = this.bulk?.file === file ? this.bulk : null;
+    return div().id(`acc-all-${file}`).flex_shrink_0().px(6).rounded(4).text_size(11.5).cursor_pointer().tooltip(this.ui.acceptAllTip)
+      .bg(armed ? t.done : t.raised).text_color(armed ? t.background : t.done).hover((s) => s.bg(armed ? t.done : t.selected))
+      .on_hover((hovered, cx) => { if (!hovered && this.bulk?.file === file) { this.bulk = null; cx.notify(); } })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.acceptAll(cx, file, group); })
+      .child(armed ? this.ui.acceptAllConfirm(armed.snapshot.length) : this.ui.acceptAll(review));
   }
 
   renderPanel(t) {
@@ -543,19 +552,13 @@ export default class Todo extends View {
       const k = group(project);
       const sp = k && ctx.spaces.find(sp => slug(sp.name) === k);
       const review = open.filter(i => items[i].flags.includes(tags.acceptance)).length;
-      const armed = this.bulk?.file === file ? this.bulk : null;
       const header = h_flex().id(`g-${k ?? "-"}`).mx(2).mt(8).px(6).py(3).gap(6).items_center().rounded(4).text_size(11.5)
         .child(div().font_semibold().text_color(sp?.active ? t.accent : sp ? t.muted : t.dim).child(k ?? this.ui.noSpace))
         .when(Boolean(sp?.active), (el) => el.child(div().text_color(t.dim).child(this.ui.current)))
         .when(Boolean(k) && !sp, (el) => el.child(div().text_color(t.dim).child(this.ui.missing)))
         .child(div().flex_1())
         .child(div().text_color(t.dim).child(open.length ? this.ui.groupOpen(open.length) : this.ui.allDone))
-        .when(review > 0, (el) => el.child(
-          div().id(`acc-all-${file}`).px(6).rounded(4).cursor_pointer().tooltip(this.ui.acceptAllTip)
-            .bg(armed ? t.done : t.raised).text_color(armed ? t.background : t.done).hover((s) => s.bg(armed ? t.done : t.selected))
-            .on_hover((hovered, cx) => { if (!hovered && this.bulk?.file === file) { this.bulk = null; cx.notify(); } })
-            .on_click((_e, cx) => { cx.stop_propagation(); this.acceptAll(cx, file, k); })
-            .child(armed ? this.ui.acceptAllConfirm(armed.snapshot.length) : this.ui.acceptAll(review))))
+        .when(review > 0, (el) => el.child(this.acceptAllButton(t, file, k, review)))
         .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(this.ui.switchSpace)
           .on_click(() => run("space.select", { id: sp.id })));
       const rows = [header, ...open.map(i => this.row(t, items[i], i, ctx))];

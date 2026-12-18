@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { item } from "./items";
+import { item, snapshot } from "./items";
 
 export const states = ["done", "review", "blocked", "active", "paused", "waiting", "todo"] as const;
 const state = z.enum(states);
@@ -23,6 +23,7 @@ const project = z.object({
   file: z.string(), name: z.string(), total: z.number(), open: z.number(), done: z.number(),
   segments: z.array(z.object({ state, count: z.number() })),
   rows: z.array(z.number()), doneRoots: z.number(),
+  accept: snapshot, // 批量验收的首击快照
 });
 
 export type ProgressItem = z.infer<typeof progressItem>;
