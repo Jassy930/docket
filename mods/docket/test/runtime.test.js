@@ -31,6 +31,7 @@ beforeEach(() => {
   const stub = `#!/usr/bin/env bun
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const [cmd, sub, arg] = process.argv.slice(2);
+const all = process.argv.slice(2);
 const host = process.argv[1].split("/").at(-1);
 const state = JSON.parse(readFileSync(process.env.HOME + "/state.json"));
 let result;
@@ -38,8 +39,39 @@ if (host === "hc" && cmd === "ls") result = { terminals: state.terminals };
 else if (host === "hc" && cmd === "get") result = state.terminals.find((t) => t.address === sub);
 else if (host === "herdr-app" && cmd === "ls") result = { spaces: state.spaces };
 else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
-  appendFileSync(process.env.HOME + "/launch.json", arg);
-  result = { terminal: "sample-worker", tab: "sample-tab" };
+  const spec = JSON.parse(arg);
+  if (spec.argv && !(spec.argv.length === 1 && spec.argv[0] === "sh"))
+    writeFileSync(process.env.HOME + "/launch.json", JSON.stringify(spec));
+  result = { terminal: "sample-holder", tab: "sample-tab" };
+} else if (host === "herdr-app" && cmd === "do" && sub === "tab.rename") {
+  appendFileSync(process.env.HOME + "/rename.jsonl", arg + "\\n");
+  result = {};
+} else if (host === "hc" && cmd === "run") {
+  let i = 1;
+  const labels = {};
+  let parent;
+  for (; i < all.length; i++) {
+    if (["--bg", "--json", "--no-parent"].includes(all[i])) continue;
+    if (["--cwd", "--on", "--parent", "--label", "--name", "--timeout"].includes(all[i])) {
+      if (all[i] === "--parent") parent = all[i + 1];
+      if (all[i] === "--label") {
+        const [key, value] = all[i + 1].split("=", 2);
+        labels[key] = value;
+      }
+      i++;
+      continue;
+    }
+    break;
+  }
+  const command = all.slice(i);
+  const inline = command.includes("--message");
+  writeFileSync(process.env.HOME + "/launch.json", JSON.stringify({ ...(inline
+    ? { argv: command }
+    : { argv: command.slice(0, -1), task: command.at(-1) }),
+    space: labels["herdr.space"], tab: labels["herdr.tab"], parent }));
+  result = { address: "sample-worker", agent: command[0], cwd: "/sample" };
+} else if (host === "hc" && cmd === "kill") {
+  result = {};
 } else if (host === "herdr-app" && cmd === "do" && sub === "tab.close") {
   appendFileSync(process.env.HOME + "/closed.jsonl", arg + "\\n");
   result = {};
@@ -300,8 +332,8 @@ test("dispatch 使用目标机器缓存和两种任务参数形式，按配置�
   const launched = JSON.parse(read(join(root, "launch.json")));
   expect(launched.argv).toEqual(worker.run);
   expect(launched.task).toContain(`在派发主机 ${hostname()} 上`);
-  expect(launched.task).toContain("--owner demo --send");
-  expect(launched.task).not.toContain("hc send");
+  expect(launched.task).toContain("hc send sample-hub");
+  expect(launched.task).toContain("继续派发");
   expect(read(join(data, "todo/demo.md"))).toContain("agent:sample-worker");
 
   rmSync(join(root, "launch.json"));
@@ -311,6 +343,34 @@ test("dispatch 使用目标机器缓存和两种任务参数形式，按配置�
   const inline = JSON.parse(read(join(root, "launch.json")));
   expect(inline.argv).toEqual([...worker.run, "--plain", "--message", launched.task]);
   expect(inline.task).toBeUndefined();
+});
+
+test("leader 派发的子会话以 leader 为父节点，并得到继续派发与回报路径", async () => {
+  sessions();
+  const stateFile = join(root, "state.json");
+  const state = JSON.parse(read(stateFile));
+  const leader = {
+    address: "sample-leader", agent: "codex", state: "live",
+    foreground: { name: "codex" }, status: { app: "codex", state: "idle" },
+    labels: { "todo.role": "lead" },
+  };
+  state.terminals.push(leader);
+  state.spaces[0].tabs.push({ terminals: [{ terminal: leader.address }] });
+  writeFileSync(stateFile, JSON.stringify(state));
+  await cache(hostname(), [entry("writer")]);
+  env.HC_TERMINAL_ID = leader.address;
+
+  const result = cli("dispatch", task, "--space", "demo", "--agent", "writer");
+  expect(result.code, result.err).toBe(0);
+  expect(JSON.parse(result.out)).toMatchObject({
+    parent: leader.address, reportTo: leader.address, lead: leader.address,
+  });
+  expect(JSON.parse(read(join(root, "launch.json")))).toMatchObject({
+    parent: leader.address, space: "sample-project", tab: "sample-tab",
+  });
+  const prompt = JSON.parse(read(join(root, "launch.json"))).task;
+  expect(prompt).toContain(`hc send ${leader.address}`);
+  expect(prompt).toContain("继续派发");
 });
 
 test("并发上限按 hc 的 live 状态和 app 计数，续推已有会话不占新名额", async () => {
@@ -408,7 +468,7 @@ test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不�
   state.spaces[0].tabs.push({ terminals: [{ terminal: lead.address }] });
   writeFileSync(stateFile, JSON.stringify(state));
   expect(JSON.parse(cli("dispatch", task).out).reportTo).toBe(lead.address);
-  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("--owner demo --send");
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("hc send owner");
 
   lead.status.state = "blocked";
   writeFileSync(stateFile, JSON.stringify(state));

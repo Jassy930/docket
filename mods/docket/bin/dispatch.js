@@ -19,6 +19,46 @@ function sh(cmd, ...args) {
   return out;
 }
 
+function checked(cmd, ...args) {
+  const r = Bun.spawnSync([cmd, ...args], { stdout: "pipe", stderr: "pipe" });
+  const out = r.stdout.toString();
+  if (r.exitCode !== 0) throw new Error(words.commandFailed(`${cmd} ${args[0]}`, r.stderr.toString() || out));
+  return out;
+}
+
+function inSpace(address, space) {
+  return Boolean(address && space?.tabs?.some((tab) => tab.terminals?.some((t) => t.terminal === address)));
+}
+
+function safeKill(address) {
+  if (address) Bun.spawnSync(["hc", "kill", address], { stdout: "pipe", stderr: "pipe" });
+}
+
+function startChild(space, folder, title, launch, parent) {
+  let holder;
+  try {
+    holder = JSON.parse(checked("herdr-app", "do", "tab.new", JSON.stringify({
+      space: space.id, folder, name: title.slice(0, 16), argv: ["sh"], focus: false,
+    })));
+    if (!holder.tab || !holder.terminal) throw new Error("herdr-app 没有返回新 tab");
+    const args = ["run", "--bg", "--json", "--cwd", folder,
+      ...(space.machine ? ["--on", space.machine] : []),
+      ...(parent ? ["--parent", parent] : ["--no-parent"]),
+      "--label", "todo.managed=1", "--label", `herdr.space=${space.id}`,
+      "--label", `herdr.tab=${holder.tab}`, ...launch.argv,
+      ...(launch.task === undefined ? [] : [launch.task])];
+    const child = JSON.parse(checked("hc", ...args));
+    if (!child.address) throw new Error("hc 没有返回新终端");
+    safeKill(holder.terminal);
+    checked("herdr-app", "do", "tab.rename", JSON.stringify({ id: holder.tab, name: title.slice(0, 32) }));
+    return { terminal: child.address, tab: holder.tab, parent };
+  } catch (err) {
+    safeKill(holder?.terminal);
+    if (holder?.tab) Bun.spawnSync(["herdr-app", "do", "tab.close", JSON.stringify({ id: holder.tab, confirmed: true })], { stdout: "pipe", stderr: "pipe" });
+    throw err;
+  }
+}
+
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(`--${name}`); return i < 0 ? null : argv.splice(i, 2)[1]; };
 const nth = Number(opt("nth") ?? 0);
@@ -70,17 +110,24 @@ if (to) {
 
 const lead = findLead(space);
 const owner = lead ?? findHub(spaces, config);
-const agentOnDuty = owner && getAgent(owner);
-const reportTo = agentOnDuty ? owner : null;
+const caller = process.env.HC_TERMINAL_ID;
+const callerInfo = caller && live.find((t) => t.address === caller);
+const callerAgent = inSpace(caller, space) && getAgent(caller, callerInfo);
+const parent = callerAgent ? caller : owner;
+const agentOnDuty = parent && getAgent(parent);
+const reportTo = agentOnDuty ? parent : null;
 if (!reportTo) console.error(words.noOwner(config.hubSpace));
-else if (agentOnDuty.status === "blocked") console.error(words.sessionBlocked(owner));
+else if (agentOnDuty.status === "blocked") console.error(words.sessionBlocked(parent));
 const reportCommand = reportTo && reportTo !== to
-  ? `bun ${Bun.$.escape(import.meta.dir + "/lead.js")} --owner ${Bun.$.escape(space.name)} --send` : null;
+  ? `hc send ${Bun.$.escape(reportTo)}` : null;
+const childDispatchCommand = `bun ${Bun.$.escape(import.meta.dir + "/dispatch.js")}`;
+const childSpace = Bun.$.escape(space.name);
 
 // 不换行：task 是粘贴进去回车发送的，一段话最稳。
 const attachSpace = item.group ?? (to ? "_inbox" : space.name);
 const attachCommand = words.attachCommand(Bun.$.escape(import.meta.dir + "/attach.js"), Bun.$.escape(attachSpace));
-const task = dispatchTask(config.lang, item, to, reportCommand, space.machine ? localMachine : null, null, attachCommand);
+const task = dispatchTask(config.lang, item, to, reportCommand, space.machine ? localMachine : null, null, attachCommand,
+  childDispatchCommand, childSpace);
 
 let res;
 if (to) {
@@ -94,16 +141,11 @@ if (to) {
   if (item.group === null) {
     try { item = moveItem(config, item, space.name, { withParent: true }); } catch (err) { die(err.message); }
   }
-  res = JSON.parse(sh("herdr-app", "do", "tab.new", JSON.stringify({
-    space: space.id, folder: projectFolder(space), name: item.title.slice(0, 16),
-    ...launch, focus: false,
-  })));
-  if (!res.terminal) die(words.noTerminal(JSON.stringify(res)));
-  // 会话已经启动，标签失败也要继续写回 agent:，避免重复派发。
-  const tag = Bun.spawnSync(["hc", "label", res.terminal, "todo.managed=1"], { stdout: "pipe", stderr: "pipe" });
-  if (tag.exitCode !== 0) console.error("dispatch: " + words.labelWarning(res.terminal, tag.stderr.toString() || tag.stdout.toString()));
+  try { res = startChild(space, projectFolder(space), item.title, launch, parent); }
+  catch (err) { die(err.message); }
 }
 
 const wrote = await assignAgent(config, item, line, res.terminal);
 if (!wrote) console.error("dispatch: " + words.assignWarning(res.terminal));
-console.log(JSON.stringify({ terminal: res.terminal, agent: to ? null : agent, continued: Boolean(to), space: space.name, tab: res.tab, reportTo, lead, wrote }));
+console.log(JSON.stringify({ terminal: res.terminal, agent: to ? null : agent, continued: Boolean(to), space: space.name, tab: res.tab,
+  parent: to ? null : res.parent, reportTo, lead, wrote }));

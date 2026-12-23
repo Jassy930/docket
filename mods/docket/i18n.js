@@ -447,19 +447,24 @@ export const ui = {
   },
 };
 
-export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand) {
+export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
   // 引用行里只有对话（汇报、决定等）没有指令时，详情仍是任务正文。
   const instructed = item.prompt.split("\n").some((line) => line && !threadEntry(line));
   const body = [item.title, instructed ? item.prompt : [item.detail, item.prompt].filter(Boolean).join("\n")].filter(Boolean)
     .join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
+  const childDispatch = childDispatchCommand && childSpace
+    ? lang === "zh"
+      ? `需要拆分任务时，可以在项目文件中先写好缩进的子事项，再用 ${childDispatchCommand} "<子事项整行>" --space ${childSpace} --agent "<key>" 继续派发。新会话会挂在当前会话下面，并把结果先汇报给你。`
+      : `When the task needs splitting, first add indented child items to the project file, then use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --agent "<key>" to dispatch them. Each new session is attached below your session and reports back to you first.`
+    : lang === "zh" ? "不要启动其他 agent；" : "Do not start other agents. ";
   if (lang === "zh") return [
     to ? "接下来请推进这条 todo 事项：" : "", body, `（这是 todo 事项「${item.title}」。`,
     reportTool ? `完成、卡住或需要用户拍板时，用 ${reportTool} 工具汇报「<事项标题>：<一句话结论或问题>」。` :
     reportCommand ? `完成、卡住或需要用户拍板时，${reportHost ? `在派发主机 ${reportHost} 上` : ""}用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
     !reportTool && reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
     attachCommand ? `如需附图，${reportHost ? `在派发主机 ${reportHost} 上` : ""}运行 ${attachCommand}。` : "",
-    `不要启动其他 agent；不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`,
+    childDispatch, `不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`,
   ].join("");
   return [
     to ? "Continue this task. " : "", body, ` (Task: “${item.title}”. `,
@@ -467,6 +472,6 @@ export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTo
     reportCommand ? `When finished, blocked, or in need of a decision, report${reportHost ? ` on the dispatch host ${reportHost}` : ""} using ${reportCommand} "<task title>: <one-sentence outcome or question>". ` : "",
     !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
     attachCommand ? `To attach an image, run ${attachCommand}${reportHost ? ` on the dispatch host ${reportHost}` : ""}. ` : "",
-    `Do not start other agents or change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`,
+    childDispatch + `Do not change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`,
   ].join("");
 }
