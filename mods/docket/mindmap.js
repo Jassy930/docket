@@ -16,11 +16,12 @@ export function initialFolds(items) {
   const { roots, children } = treeShape(items);
   const folded = new Set();
   let rows = roots.length;
-  const queue = [...roots];
+  const priority = i => children.get(i).some(k => items[k].virtual === "section");
+  const queue = [...roots].sort((a, b) => Number(priority(b)) - Number(priority(a)));
   for (const i of queue) {
     const kids = children.get(i);
     if (!kids.length) continue;
-    if (kids.length > 1 && rows + kids.length - 1 > 15) folded.add(i);
+    if (items[i].virtual === "section" || kids.length > 1 && rows + kids.length - 1 > 15) folded.add(i);
     else {
       rows += kids.length - 1;
       queue.push(...kids);
@@ -64,7 +65,7 @@ export function layoutMap(title, items, folded) {
 export function canDrop(items, from, to) {
   if (!items[from] || items[from].virtual || from === to) return false;
   if (to === -1) return (items[from].sourceIndent ?? items[from].indent) > 0;
-  if (!items[to] || items[from].file !== items[to].file) return false;
+  if (!items[to] || items[to].virtual === "section" || items[from].file !== items[to].file) return false;
   if (items[to].virtual) return (items[from].sourceIndent ?? items[from].indent) > 0;
   for (let k = from + 1; k <= to; k++) if (items[k].indent <= items[from].indent) return true;
   return to < from;

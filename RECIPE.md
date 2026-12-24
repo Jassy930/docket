@@ -22,7 +22,23 @@ The dispatch menu offers installed agents for the target machine, continuation i
 
 One mod, `mods/docket/`, docks on the right. Its manifest contributes quick-add (`mod.open`), a progress tab (`tab.new` with `props.view="projects"`), a task map (`props.view="tree"`) and a global map window (`docket.overview`, handled by the sidebar). The sidebar also opens the global window, which stays independent of the selected space. Quick-add uses a dialog. The progress board is a card strip over a two-column split. It ships no layout, key bindings, external art or dependent mods. Use native GPUI flex blocks, themed text, input states and glyphs.
 
-The map starts in global overview. Optional `overviewFiles` in `config.json` selects project filenames, with `_inbox.md` always included. Without it, all task files appear. Optional `overviewGroups` maps filenames to display-only group titles. Grouping preserves Markdown and archival boundaries. Each edit writes to its source file. New top-level tasks go to `_inbox.md`, children stay in the parent's file, and drag operations stay within one file. Display groups can fold and accept new tasks, while rename, completion and movement apply to saved tasks. Reload the mod after changing this configuration.
+The map starts in global overview. Optional `overviewFiles` in `config.json` selects project filenames, with `_inbox.md` always included. Without it, all task files appear. Each edit writes to its source file. New top-level tasks go to `_inbox.md`, children stay in the parent's file, and drag operations stay within one file.
+
+`overviewGroups` maps a filename to a display title or to a title with nested sections. The first matching rule takes the complete top-level branch. Match IDs exactly or by a trailing `*`, and use exact titles for tasks without IDs. An optional `under` places the section beneath a unique task ID in a visible ungrouped file. If that target is missing or ambiguous, the section stays under its own file. Unmatched tasks stay at the file root. The file root accepts new tasks. Sections can fold and preserve the original archive boundaries. Reload the mod after changing this configuration.
+
+```json
+{
+  "overviewGroups": {
+    "office.md": {
+      "title": "Operations",
+      "sections": [
+        { "path": ["Cloud", "Billing"], "ids": ["bill-*"], "titles": ["Review invoice"] },
+        { "path": ["Transfer"], "ids": ["upload-*"], "under": "capture" }
+      ]
+    }
+  }
+}
+```
 
 `main.js` uses Herdr's `spaces`, `agents`, `focused`, `knownAgents`, `appHome`, file reads/writes, folder watching, badges and notifications. It runs `agent.focus`, `space.select`, `tab.select` and `tab.new`. `projects.js` draws the board. `tree.js` edits task branches. `mindmap.js` uses the bundled MIT-licensed `@antv/hierarchy` to position nodes and `map-canvas.js` draws curves with GPUI paths. Practice edits stay in memory. `todo.js` parses and edits Markdown. `i18n.js` supplies both protocol vocabularies and UI strings. `agents.js` keeps per-machine launch data. Through `exec` and `hc`, Bun helpers find owners, launch or continue work, handle comments and decisions, archive completed blocks and clean up eligible managed tabs. They call the local `hc` and `herdr-app` CLIs. Before messaging a sleeping recipient, the delivery helper reads Alma’s local sleep record and calls its loopback wake endpoint.
 

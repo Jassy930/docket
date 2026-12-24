@@ -6,7 +6,7 @@ import { localTag, tags } from "./i18n.js";
 import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState,
   renameItem, subProgress, toggle, treeContext, unmetDeps, ymd } from "./todo.js";
 import { OVERVIEW, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "./map-source.js";
-import { initialFolds, zoomAt } from "./mindmap.js";
+import { canDrop, initialFolds, zoomAt } from "./mindmap.js";
 import { arrange, canvas, fit } from "./map-canvas.js";
 
 const practice = {
@@ -86,7 +86,8 @@ function commit(v, m, cx, source, next, index) {
 
 function startInput(v, m, cx, index, rename = false) {
   if (m.draft || m.missing || m !== v.treeMap) return;
-  if (rename && m.items[index]?.virtual) return;
+  const virtual = m.items[index]?.virtual;
+  if (virtual === "section" || rename && virtual) return;
   m.menu = false;
   m.notice = null;
   m.draft = { index, rename, text: m.text };
@@ -115,7 +116,7 @@ export function addTreeTask(v, cx) {
 }
 
 function relocate(v, m, cx, from, to) {
-  if (m.items[from]?.virtual || to >= 0 && m.items[from]?.file !== m.items[to]?.file) return;
+  if (!canDrop(m.items, from, to)) return;
   const source = sourceContext(m, from), target = to < 0 ? -1 : sourceContext(m, to).index;
   const { items, text, index } = source;
   const next = moveBranch(text, items[index], items[target]);
@@ -181,9 +182,12 @@ function details(v, m, t) {
     .child(m.notice || (m.drag?.point ? u.mapDrop : m.items.length ? u.treeHint : u.treeEmpty));
   if (item.virtual) return h_flex().flex_1().gap(8).items_center()
     .child(div().flex_1().truncate().child(item.title + " · " + item.group))
-    .child(button(t, "child", "＋ " + u.treeAddChild, cx => startInput(v, m, cx, i), true));
+    .when(item.virtual === "file", el => el.child(button(t, "child", "＋ " + u.treeAddChild, cx => startInput(v, m, cx, i), true)));
   const source = sourceContext(m, i), local = source.index;
   const { previous, next, parent } = treeContext(source.items, local);
+  // 排序和缩进只能用图上与原文件中相同的相邻兄弟。
+  const shown = treeContext(m.items, i);
+  const adjacent = (a, b) => a && b && !b.virtual && a.file === b.file && a.line === b.line && a.nth === b.nth;
   const { done, total } = subProgress(m.items, i);
   const state = m.states[i];
   const flags = item.flags.filter(f => state !== "review" || f !== tags.acceptance);
@@ -195,10 +199,10 @@ function details(v, m, t) {
       .child(div().truncate().font_semibold().child(item.title))
       .child(div().truncate().text_size(11.5).text_color(t.muted).child(meta))
       .tooltip([item.title, meta, item.status?.text || item.detail].filter(Boolean).join("\n")))
-    .when(previous, el => el.child(button(t, "up", "↑", move("up", source.items.indexOf(previous))).tooltip(u.treeMoveUp))
+    .when(adjacent(previous, shown.previous), el => el.child(button(t, "up", "↑", move("up", source.items.indexOf(previous))).tooltip(u.treeMoveUp))
       .child(button(t, "in", "→", move("in", local)).tooltip(u.treeIndent)))
-    .when(next, el => el.child(button(t, "down", "↓", move("down", local + 1 + subProgress(source.items, source.items.indexOf(next)).total)).tooltip(u.treeMoveDown)))
-    .when(parent, el => el.child(button(t, "out", "←", move("out", after(source.items, source.items.indexOf(parent)) - total - 1)).tooltip(u.treeOutdent)))
+    .when(adjacent(next, shown.next), el => el.child(button(t, "down", "↓", move("down", local + 1 + subProgress(source.items, source.items.indexOf(next)).total)).tooltip(u.treeMoveDown)))
+    .when(parent, el => el.child(button(t, "out", "←", move("out", after(source.items, source.items.indexOf(parent)) - subProgress(source.items, local).total - 1)).tooltip(u.treeOutdent)))
     .child(button(t, "done", item.done ? u.mapReopen : "✓ " + u.states.done,
       cx => commit(v, m, cx, source, toggle(source.text, item.line, item.nth, ymd(new Date())), local)))
     .child(button(t, "rename", u.mapRename, cx => startInput(v, m, cx, i, true)))

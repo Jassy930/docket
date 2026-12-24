@@ -98,6 +98,7 @@ export function unmetDeps(items, it) {
 export function subProgress(items, i) {
   let done = 0, total = 0;
   for (let k = i + 1; k < items.length && items[k].indent > items[i].indent; k++) {
+    if (items[k].virtual) continue;
     total++;
     if (items[k].done) done++;
   }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { OVERVIEW, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "../map-source.js";
-import { add, addChild, moveBranch, moveItem, parseFile, renameItem, toggle, treeContext } from "../todo.js";
+import { add, addChild, moveBranch, moveItem, parseFile, renameItem, subProgress, toggle, treeContext } from "../todo.js";
 import { canDrop } from "../mindmap.js";
 
 const files = new Map([
@@ -72,4 +72,39 @@ test("快照比较检测内容、文件增删与顺序变化，重新加载相�
   const empty = { file: OVERVIEW, text: new Map(), items: [] };
   expect(sourceContext(empty, -1)).toEqual({ file: "_inbox.md", text: "", items: [], index: -1 });
   expect(sourceSelection([], "office.md", "", 0)).toBe(-1);
+});
+
+test("分层按规则一次收纳原始整支，在其他文件的目标下展示且编辑原文件", () => {
+  const text = new Map([
+    ["office.md", "- [ ] 同名 id:cloud-2\n- [x] 续传 id:collect-a\n  - [x] 复核\n- [ ] 同名 id:cloud-1\n- [ ] 证书\n- [ ] 新事项\n"],
+    ["robot.md", "- [ ] 数采 id:record\n  - [ ] 录制\n- [ ] 其他\n"],
+  ]);
+  const config = { "office.md": { title: "办公", sections: [
+    { path: ["云", "账单"], ids: ["cloud-1"] },
+    { path: ["云", "资源"], ids: ["cloud-*"] },
+    { path: ["网络"], titles: ["证书"] },
+    { path: ["空"], ids: ["missing"] },
+    { path: ["Transfer"], under: "record", ids: ["collect-*"] },
+  ] } };
+  const items = overviewItems(text, config);
+  expect(items.map(it => [it.title, it.indent])).toEqual([
+    ["办公", 0], ["云", 2], ["账单", 4], ["同名", 6], ["资源", 4], ["同名", 6],
+    ["网络", 2], ["证书", 4], ["新事项", 2], ["数采", 0], ["录制", 2],
+    ["Transfer", 2], ["续传", 4], ["复核", 6], ["其他", 0],
+  ]);
+  expect(items[3].id).toBe("cloud-1");
+  expect(items[5].id).toBe("cloud-2");
+  expect(items[11]).toMatchObject({ done: true, virtual: "section" });
+  expect(subProgress(items, 9)).toEqual({ total: 3, done: 2 });
+  expect(subProgress(items, 0)).toEqual({ total: 4, done: 0 });
+  expect(sourceContext({ file: OVERVIEW, text, items }, 13)).toMatchObject({ file: "office.md", index: 2 });
+  expect(sourceSelection(items, "office.md", text.get("office.md"), 1)).toBe(12);
+  expect(canDrop(items, 13, 11)).toBe(false);
+  expect(canDrop(items, 13, 9)).toBe(false);
+  expect(canDrop(items, 12, 13)).toBe(false);
+  for (const other of ["", "- [ ] 两个 id:record\n- [ ] 同 ID id:record"]) {
+    const fallback = overviewItems(new Map(text).set("robot.md", other), config);
+    expect(fallback.findIndex(it => it.title === "Transfer")).toBe(8);
+    expect(fallback.filter(it => it.id === "collect-a")).toHaveLength(1);
+  }
 });

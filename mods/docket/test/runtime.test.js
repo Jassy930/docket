@@ -1503,3 +1503,34 @@ test("全局浮窗收到目录变化会重读原文件，快速新增只读一�
     expect(panel.fileItems("demo.md")[0].title).toBe(quick ? "原事项" : "Agent 更新");
   }
 });
+
+test("分类禁止键盘新增和拖入，跳过被分到别组的相邻事项", async () => {
+  const { panel, pointer, render, fire, labels, restore } = await mapPanel("", {
+    props: () => ({ view: "overview" }),
+  });
+  try {
+    panel.config.overviewGroups = { "office.md": { title: "办公", sections: [
+      { path: ["采集"], ids: ["a", "b"] }, { path: ["费用"], ids: ["c"] },
+    ] } };
+    panel.files.set("office.md", "- [ ] A id:a\n  - [ ] 子项\n- [ ] C id:c\n- [ ] B id:b\n");
+    panel.treeMap = null;
+    panel.edit = () => { throw Error("分类操作误写原文"); };
+    render();
+    fire("expand"); render();
+    pointer(1, "on_mouse_down", 2); render();
+    fire("canvas", "on_key_down", { key: "tab", modifiers: {} });
+    expect(panel.treeMap.draft).toBeFalsy();
+    pointer(3, "on_mouse_down"); pointer(1, "on_window_mouse_move"); pointer(1, "on_window_mouse_up");
+    pointer(4, "on_mouse_down"); render();
+    expect(labels.has("↑")).toBe(false);
+    expect(labels.has("→")).toBe(false);
+    expect(labels.has("＋ " + panel.ui.treeAddChild)).toBe(true);
+    panel.config.overviewGroups["office.md"].sections = [{ path: ["Inbox"], titles: ["group"] }];
+    panel.files.set("office.md", "- [ ] group\n- [ ] Another task\n");
+    panel.treeMap = null;
+    render();
+    pointer(3, "on_mouse_down"); render();
+    expect(labels.has("↑")).toBe(false);
+    expect(labels.has("→")).toBe(false);
+  } finally { restore(); }
+});
