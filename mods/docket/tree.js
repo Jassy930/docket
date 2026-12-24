@@ -205,7 +205,7 @@ function footer(v, m, t) {
   const scale = factor => cx => { m.camera = zoomAt(m.camera, m.camera.z * factor); cx.notify(); };
   return bar.child(details(v, m, t))
     .when(m.selected < 0 || m.w > 850, e => e.child(button(t, "minus", "−", scale(0.84)))
-      .child(button(t, "scale", Math.round(m.camera.z * 100) + "%", cx => {
+      .child(button(t, "scale", (Math.round(m.camera.z * 100) || "<1") + "%", cx => {
         m.camera = zoomAt(m.camera, 1); cx.notify();
       })).child(button(t, "plus", "＋", scale(1.19)))
       .child(button(t, "fit", u.mapFit, cx => { fit(m, true); cx.notify(); })));

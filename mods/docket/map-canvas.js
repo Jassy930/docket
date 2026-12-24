@@ -8,9 +8,12 @@ const paint = (path, color) => window.paint_path(path.build(), color).absolute()
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 
 export function fit(m, overview = false) {
-  const { width, height } = m.layout;
-  const z = Math.min((m.w - 64) / width, (m.h - 66) / height);
-  m.camera = { x: 0, y: 0, z: clamp(z, overview ? 0.1 : 0.78, 1.22) };
+  const { width, height, centerY } = m.layout;
+  const scale = Math.min(Math.max(1, m.w - 64) / width, Math.max(1, m.h - 66) / height, 1.22);
+  // 打开大图时优先显示左侧项目名，适应画布时将整图居中。
+  const z = overview ? scale : Math.max(0.78, scale);
+  const x = overview ? -width * z / 2 : Math.max(32 - m.w / 2, -width * z / 2);
+  m.camera = { x, y: height * z > m.h ? 0 : -centerY * z, z, minZ: Math.min(0.1, scale) };
 }
 
 export function arrange(m, reveal = -1) {
@@ -36,9 +39,9 @@ function branches(nodes, z, t) {
   for (const n of nodes) {
     placed.set(n.i, n);
     if (n.i === -1) continue;
-    const p = placed.get(n.parent), s = n.side;
-    const x = p.x + (s === 1 ? p.width : 0), y = p.y + p.height * (p.i < 0 ? 0.5 : 1);
-    const endX = n.x + (s === 1 ? 0 : n.width), endY = n.y + n.height;
+    const p = placed.get(n.parent);
+    const x = p.x + p.width, y = p.y + p.height * (p.i < 0 ? 0.5 : 1);
+    const endX = n.x, endY = n.y + n.height;
     const key = n.color + ":" + n.depth;
     if (!layers.has(key)) layers.set(key, {
       path: PathBuilder.stroke(Math.max(0.8, (n.depth === 1 ? 2.5 : n.depth === 2 ? 1.8 : 1.4) * z)),
@@ -46,7 +49,7 @@ function branches(nodes, z, t) {
     });
     const mid = (x + endX) / 2;
     layers.get(key).path.move_to(x, y).cubic_bezier_to(endX, endY, mid, y, mid, endY)
-      .line_to(endX + s * n.width, endY);
+      .line_to(endX + n.width, endY);
   }
   return [...layers.values()].map(({ path, color }) => paint(path, color));
 }
@@ -80,11 +83,10 @@ function topic(v, m, n, z, t) {
     .when(selected && !target, el => el.bg(t.selected).border_l_2().border_color(t.accent))
     .when(!selected && !target, el => el.hover(s => s.bg(t.hover)))
     .when(m.drag?.moving && m.drag.from === n.i, el => el.opacity(0.45))
-    .when(n.side < 0 && n.count > 0, el => el.child(toggle()))
     .child(stateIcon(t, m.states[n.i]).w(12 * z).text_size(12 * z))
     .child(div().flex_1().min_w(0).truncate().text_color(item.done ? t.muted : t.foreground)
       .when(n.depth === 1, el => el.font_semibold()).child(n.label))
-    .when(n.side > 0 && n.count > 0, el => el.child(toggle()));
+    .when(n.count > 0, el => el.child(toggle()));
 }
 
 export function canvas(v, m, t, actions) {

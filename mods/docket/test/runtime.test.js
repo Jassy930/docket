@@ -1208,6 +1208,45 @@ test("进展和脑图在原页切换，跟随筛选或手选事项，保留草�
   } finally { restore(); }
 });
 
+test("右向脑图在深层、上下不对称及外部更新时保留根节点，适应画布显示全部", async () => {
+  const text = Array.from({ length: 6 }, (_, i) => "  ".repeat(i) + "- [ ] " + "长标题".repeat(8)).join("\n");
+  const { panel, render, labels, fire, restore } = await mapPanel(text);
+  const rootPosition = () => {
+    const { layout, camera, w, h } = panel.treeMap;
+    const root = layout.nodes[0];
+    return [w / 2 + camera.x + root.x * camera.z, h / 2 + camera.y + (root.y + root.height / 2) * camera.z];
+  };
+  try {
+    const before = rootPosition();
+    expect(before[0]).toBeGreaterThan(0);
+    panel.files.set("_inbox.md", text + "\n  - [ ] 更多".repeat(150) + "\n- [ ] B");
+    render();
+    expect(rootPosition()).toEqual(before);
+    fire("expand");
+    render();
+    expect(rootPosition()[1]).toBeCloseTo(panel.treeMap.h / 2);
+    fire("fit");
+    render();
+    const { layout, camera, w, h } = panel.treeMap;
+    expect(camera.z).toBeGreaterThan(0);
+    expect(camera.z).toBeLessThan(0.1);
+    for (const n of layout.nodes) {
+      const x = w / 2 + camera.x + n.x * camera.z, y = h / 2 + camera.y + n.y * camera.z;
+      expect(x >= 0 && y >= 0 && x + n.width * camera.z <= w && y + n.height * camera.z <= h).toBe(true);
+    }
+    fire("minus");
+    expect(panel.treeMap.camera.z).toBe(camera.z);
+    fire("plus");
+    expect(panel.treeMap.camera.z).toBeGreaterThan(camera.z);
+    fire("minus");
+    expect(panel.treeMap.camera.z).toBe(camera.z);
+    fire("canvas", "on_size_change", { width: 950, height: 110 });
+    fire("fit");
+    render();
+    expect(labels.has("<1%")).toBe(true);
+  } finally { restore(); }
+});
+
 test("练习图的拖放、折叠、改名、Tab 拆分与缩放不写入项目", async () => {
   const { panel, render, fire, pointer, submit, restore } = await mapPanel("");
   try {
@@ -1235,6 +1274,12 @@ test("练习图的拖放、折叠、改名、Tab 拆分与缩放不写入项目"
     submit();
     render();
     expect(panel.treeMap.items[panel.treeMap.selected]).toMatchObject({ parent: "试用", title: "复查" });
+    pointer(panel.treeMap.selected - 1, "on_mouse_down");
+    pointer(-1, "on_window_mouse_move");
+    pointer(-1, "on_window_mouse_up");
+    render();
+    expect(panel.treeMap.items.at(-2)).toMatchObject({ title: "试用", indent: 0 });
+    expect(panel.treeMap.items.at(-1)).toMatchObject({ title: "复查", parent: "试用" });
     const z = panel.treeMap.camera.z;
     fire("canvas", "on_pinch", { delta: 0.1 });
     expect(panel.treeMap.camera.z).toBeGreaterThan(z);

@@ -2,18 +2,29 @@ import { expect, test } from "bun:test";
 import { canDrop, hitNode, initialFolds, layoutMap, zoomAt } from "../mindmap.js";
 import { intactBranches, moveBranch, parse, renameItem } from "../todo.js";
 
-test("脑图以项目为中心，双向分支继承颜色，折叠后不留下子项落点", () => {
+test("项目在左，每一级向右展开并继承分支颜色，折叠后不留下子项落点", () => {
   const list = parse("- [ ] A\n  - [ ] A1\n  - [ ] A2\n- [ ] B\n  - [ ] B1");
   const { nodes } = layoutMap("Demo", list, new Set());
   const [root, a, a1, a2, b, b1] = nodes;
-  expect(a.x).toBeGreaterThan(root.x + root.width);
-  expect(b.x + b.width).toBeLessThan(root.x);
+  expect(root.x).toBe(0);
+  for (const n of nodes.slice(1)) {
+    const parent = nodes.find(p => p.i === n.parent);
+    expect(n.x).toBeGreaterThan(parent.x + parent.width);
+  }
+  expect(a.y + a.height).toBeLessThan(b.y);
   expect(a.color).not.toBe(b.color);
   expect(b1.color).toBe(b.color);
   expect(a1.y + a1.height).toBeLessThan(a2.y);
   expect(hitNode(nodes, a1.x + 2, a1.y + 3)).toBe(a1);
   expect(layoutMap("Demo", list, new Set([0])).nodes.map(n => n.i)).toEqual([-1, 0, 3, 4]);
   expect(layoutMap("Empty", [], new Set()).nodes).toHaveLength(1);
+});
+
+test("所有主干共享右侧的行数，单子项不额外占行", () => {
+  const list = parse(Array.from({ length: 8 }, (_, i) => "- [ ] P" + i + "\n  - [ ] A\n  - [ ] B").join("\n") + "\n- [ ] P8\n  - [ ] C");
+  const folded = initialFolds(list);
+  expect([...folded]).toEqual([18, 21]);
+  expect(layoutMap("Demo", list, folded).nodes.at(-1).label).toBe("C");
 });
 
 test("大项目默认收起部分分支，展开后可见每个事项，缩放不改变指针下的图坐标", () => {
@@ -31,7 +42,7 @@ test("大项目默认收起部分分支，展开后可见每个事项，缩放�
   expect((30 - next.y) / next.z).toBe(50);
 });
 
-test("拖动按原文和出现次数定位，子项、备注和指派整块移动；允许拖回中心", () => {
+test("拖动按原文和出现次数定位，子项、备注和指派整块移动；允许拖回项目根节点", () => {
   const src = "- [ ] 同名\n  - [ ] 子 id:c agent:worker\n    > 指令\n\n    - [x] 孙\n- [ ] 同名\n  说明\n";
   const list = parse(src);
   expect(canDrop(list, 0, 2)).toBe(false);

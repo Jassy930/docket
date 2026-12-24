@@ -1,4 +1,4 @@
-// 坐标以图的包围盒中心为原点。画线、文字和落点检测共用同一组矩形。
+// 坐标以项目根节点左边的中点为原点，展开分支时根节点保持原位。
 import { mindmap } from "./vendor/hierarchy.js";
 import { treeShape } from "./todo.js";
 
@@ -11,19 +11,19 @@ function textWidth(title, size) {
   return Math.ceil(width * size);
 }
 
-// 主干较多时先收起深层分支，保留两侧有空间展开的子项。
+// 从浅到深分配可见行。只有一个子项的分支不增加行数。
 export function initialFolds(items) {
   const { roots, children } = treeShape(items);
   const folded = new Set();
-  const rows = [Math.ceil(roots.length / 2), Math.floor(roots.length / 2)];
-  const queue = roots.map((i, k) => [i, k % 2]);
-  for (const [i, side] of queue) {
+  let rows = roots.length;
+  const queue = [...roots];
+  for (const i of queue) {
     const kids = children.get(i);
     if (!kids.length) continue;
-    if (rows[side] + kids.length - 1 > 12) folded.add(i);
+    if (kids.length > 1 && rows + kids.length - 1 > 15) folded.add(i);
     else {
-      rows[side] += kids.length - 1;
-      for (const child of kids) queue.push([child, side]);
+      rows += kids.length - 1;
+      queue.push(...kids);
     }
   }
   return folded;
@@ -43,26 +43,22 @@ export function layoutMap(title, items, folded) {
     id: "root", i: -1, label: title, size: 17, width: Math.max(112, Math.min(246, textWidth(title, 17) + 44)),
     height: 50, children: roots.map((i, k) => branch(i, colors[k % colors.length], 1)),
   }, {
-    direction: "H", getSide: (_n, k) => k % 2 ? "left" : "right",
-    getHGap: d => d.i < 0 ? 46 : 24, getVGap: d => d.i < 0 ? 0 : 10,
+    direction: "LR",
+    getHGap: d => d.i < 0 ? 64 : 36, getVGap: d => d.i < 0 ? 0 : 7,
   });
   const nodes = [];
-  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  const left = tree.x + tree.hgap, center = tree.y + tree.height / 2;
+  let top = Infinity, right = 0, bottom = -Infinity;
   tree.eachNode(n => {
     const { i, label, size, width, height, color, count } = n.data;
-    const x = n.x + n.hgap, y = n.y + n.vgap;
-    left = Math.min(left, x);
+    const x = n.x + n.hgap - left, y = n.y + n.vgap - center;
     top = Math.min(top, y);
     right = Math.max(right, x + width);
     bottom = Math.max(bottom, y + height);
-    nodes.push({ i, label, size, width, height, color, count, x, y, side: n.side === "left" ? -1 : 1,
+    nodes.push({ i, label, size, width, height, color, count, x, y,
       parent: n.parent?.data.i, depth: n.depth });
   });
-  for (const n of nodes) {
-    n.x -= (left + right) / 2;
-    n.y -= (top + bottom) / 2;
-  }
-  return { nodes, width: right - left, height: bottom - top };
+  return { nodes, width: right, height: bottom - top, centerY: (top + bottom) / 2 };
 }
 
 export function canDrop(items, from, to) {
@@ -78,7 +74,7 @@ export function hitNode(nodes, x, y) {
 }
 
 export function zoomAt(camera, scale, x = 0, y = 0) {
-  const z = Math.max(0.1, Math.min(2.5, scale));
+  const z = Math.max(camera.minZ ?? 0.1, Math.min(2.5, scale));
   const ratio = z / camera.z;
-  return { z, x: x + (camera.x - x) * ratio, y: y + (camera.y - y) * ratio };
+  return { ...camera, z, x: x + (camera.x - x) * ratio, y: y + (camera.y - y) * ratio };
 }
