@@ -1261,6 +1261,83 @@ test("右向脑图在深层、上下不对称及外部更新时保留根节点�
   } finally { restore(); }
 });
 
+test("展开一层逐次展开所有可见分支，保留视口、选择和草稿且不写文件", async () => {
+  const text = "- [ ] A\n  - [ ] A1\n    - [ ] A11\n      - [ ] A111\n  - [ ] A2\n    - [ ] A21\n- [ ] B\n  - [ ] B1\n    - [ ] B11\n- [ ] C\n";
+  const calls = [];
+  const { panel, labels, render, fire, pointer, restore } = await mapPanel(text, { run: (...args) => calls.push(args) });
+  const visible = () => panel.treeMap.layout.nodes.map(n => n.i);
+  try {
+    panel.edit = () => { throw Error("expanding wrote to disk"); };
+    expect(labels.has("展开一层")).toBe(true);
+    fire("collapse"); render();
+    expect(visible()).toEqual([-1, 0, 6, 9]);
+    // 默认折叠不为隐藏后代单独设折叠状态。
+    panel.treeMap.folded = new Set([0, 6]);
+    pointer(0, "on_mouse_down"); pointer(0, "on_window_mouse_up"); render();
+    const m = panel.treeMap, camera = { ...m.camera };
+    fire("expand-level"); render();
+    expect(visible()).toEqual([-1, 0, 1, 4, 6, 7, 9]);
+    expect(m.camera).toEqual(camera);
+    expect(m.selected).toBe(0);
+    expect(m.inspect).toBe(true);
+    fire("new"); render();
+    panel.treeInput.set_value("尚未保存");
+    const folded = [...m.folded];
+    fire("expand-level"); render();
+    expect([...m.folded]).toEqual(folded);
+    expect(panel.treeInput.value()).toBe("尚未保存");
+    expect(m.draft).toBeTruthy();
+    fire("cancel"); render();
+    fire("expand-level"); render();
+    expect(visible()).toEqual([-1, 0, 1, 2, 4, 5, 6, 7, 8, 9]);
+    fire("expand-level"); render();
+    expect(visible()).toEqual([-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    fire("expand-level"); render();
+    expect(m.folded.size).toBe(0);
+    fire("fold-0", "on_mouse_down"); render();
+    fire("expand-level"); render();
+    expect(visible()).toEqual([-1, 0, 1, 4, 6, 7, 8, 9]);
+    panel.setLanguage("en"); render();
+    expect(labels.has("Expand one level")).toBe(true);
+    expect(panel.files.get("_inbox.md")).toBe(text);
+    expect(calls).toEqual([]);
+  } finally { restore(); }
+});
+
+test("总览分组也逐层展开，隐藏完成项后按展示层级处理未完成后代，空图可安全点击", async () => {
+  const text = "- [ ] 顶层\n  - [x] 旧步骤\n    - [ ] 继续\n      - [ ] 复核\n        - [ ] 验收\n- [x] 完成根\n  - [ ] 独立\n    - [ ] 后续\n";
+  const { panel, render, fire, restore } = await mapPanel(text, {
+    props: () => ({ view: "overview" }),
+    shared: key => key === "docket.hideDone" ? true : null,
+  });
+  const visible = () => panel.treeMap.layout.nodes.filter(n => n.i >= 0).map(n => n.label);
+  try {
+    panel.config.overviewGroups = { "office.md": { title: "办公日常运维", sections: [
+      { path: ["例行事项"], titles: ["顶层", "完成根"] },
+    ] } };
+    panel.files = new Map([["office.md", text]]);
+    panel.treeMap = null; render();
+    panel.edit = () => { throw Error("overview expansion wrote to disk"); };
+    fire("collapse"); render();
+    expect(visible()).toEqual(["办公日常运维"]);
+    fire("expand-level"); render();
+    expect(visible()).toEqual(["办公日常运维", "例行事项"]);
+    fire("expand-level"); render();
+    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "独立"]);
+    fire("expand-level"); render();
+    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "继续", "独立", "后续"]);
+    fire("expand-level"); render();
+    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "继续", "复核", "独立", "后续"]);
+    fire("expand-level"); render();
+    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "继续", "复核", "验收", "独立", "后续"]);
+    expect(panel.hideDone).toBe(true);
+    expect(panel.files.get("office.md")).toBe(text);
+    panel.files = new Map(); panel.treeMap = null; render();
+    fire("expand-level"); render();
+    expect(visible()).toEqual([]);
+  } finally { restore(); }
+});
+
 test("练习图的拖放、折叠、改名、Tab 拆分与缩放不写入项目", async () => {
   const { panel, render, fire, pointer, submit, restore } = await mapPanel("");
   try {

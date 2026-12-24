@@ -195,6 +195,16 @@ function header(v, m, t) {
       .child(m.file ? u.treeCount(m.items.filter(i => !i.virtual).length, m.items.filter(i => !i.virtual && i.done).length) : u.mapTemporary))
     .child(v.hideDoneToggle(t))
     .when(m.w > 760, e => e.child(button(t, "collapse", u.mapFold, cx => fold(cx, true)))
+      .child(button(t, "expand-level", u.mapExpandLevel, cx => {
+        if (m.draft) return;
+        const { children } = treeShape(m.items, m.hideDone);
+        for (const n of m.layout.nodes) {
+          if (!m.folded.delete(n.i)) continue;
+          for (const i of children.get(n.i)) if (children.get(i).length) m.folded.add(i);
+        }
+        arrange(m);
+        cx.notify();
+      }))
       .child(button(t, "expand", u.mapExpand, cx => fold(cx, false))))
     .child(button(t, "new", "＋ " + u.treeAddTop, cx => startInput(v, m, cx, -1), true));
 }

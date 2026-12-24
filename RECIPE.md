@@ -26,6 +26,8 @@ One mod, `mods/docket/`, docks on the right. Its manifest contributes quick-add 
 
 The map starts in global overview. Optional `overviewFiles` in `config.json` selects project filenames, with `_inbox.md` always included. Without it, all task files appear. Each edit writes to its source file. New top-level tasks go to `_inbox.md`, children stay in the parent's file, and drag operations stay within one file.
 
+The map toolbar offers **Collapse**, **Expand one level** and **Expand all**. Each click on **Expand one level** reveals the direct children of every visible folded branch, keeping deeper branches folded and preserving the selection, zoom and **Hide completed** setting.
+
 Click a task to inspect its history, session and children. Link an existing session without sending a message, dispatch an eligible task, or ask the linked session a question. Direct questions and replies appear in History separately from comments for the project leader. Dispatch uses the nearest bound parent in the task hierarchy. With none, continuation keeps the session's parent and new tasks use the dispatcher or project leader. A blocked or unavailable parent is retained. Reports go only one level up, and the receiver decides whether to summarize further. Starting a session from the inbox moves the branch into the project shown in the picker.
 
 Click **Create coordinator task** on a display group to append a separate top-level task in its source file. Link or dispatch that task to manage the group. Existing tasks retain their assignments and archive independently. The coordinator ID includes the file, configured target and section path. Renaming a section in the configuration changes that ID.
