@@ -1,11 +1,10 @@
 // 事项面板：读写各项目的事项文件，外部修改自动刷新；截止日期、过滤、Dock 角标、到期提醒、关联 space；
-// 同一个 mod 两种身份：停靠在布局里是面板；以浮层打开（mod.open / 命令面板）是“快速新增”弹窗。
-// 弹窗副本只负责新增，不碰角标、提醒和监听，避免两个副本互相干扰。
+// 侧栏负责提醒和归档。快速新增只加载一次，全局脑图窗口持续监听原文件。
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
-  props, shared, setShared, closeOverlay, focused, spaces, panes, agents, run, exec, hc,
+  props, shared, setShared, openOverlay, closeOverlay, nextCommand, focused, spaces, panes, agents, run, exec, hc,
 } from "herdr";
 import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, acceptFiles, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
@@ -26,10 +25,12 @@ const needsYou = (it) => !it.done && it.flags.length > 0;
 
 export default class Todo extends View {
   init(_props, cx) {
-    this.overlay = props()?.overlay ?? null; // 有值 = 快速新增弹窗
+    this.overlay = props()?.overlay ?? null;
     const view = props()?.view ?? null;
-    this.board = view === "projects" || view === "tree";
-    this.tree = view === "tree";
+    this.overview = view === "overview";
+    this.quick = !!this.overlay && !view;
+    this.board = view === "projects" || view === "tree" || this.overview;
+    this.tree = view === "tree" || this.overview;
     if (this.board || checking()) {
       this.projectScroll = ScrollHandle.new();
       this.detailScroll = ScrollHandle.new();
@@ -76,7 +77,10 @@ export default class Todo extends View {
         cx.notify();
       }
     });
-    if (this.overlay) return;
+    if (this.isPanel) cx.spawn(async () => {
+      for (;;) { if (await nextCommand() === "overview") this.openOverview(); }
+    });
+    if (this.quick) return;
     // 日期只到天，一分钟查一次足够：跨过零点时刷新标签、角标，并提醒新到期的事项。
     cx.timer.every(60_000, (cx) => {
       const today = ymd(new Date());
@@ -110,7 +114,7 @@ export default class Todo extends View {
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
 
-    if (this.overlay) {
+    if (this.quick) {
       this.input.focus();
       cx.timer.after(300, () => this.input.focus()); // 同 prompt mod：弹窗刚出现时再抢一次焦点
     }
@@ -154,7 +158,7 @@ export default class Todo extends View {
         await this.load(cx, names);
         loadFailed = false;
       } catch (err) {
-        if (this.overlay) throw err;
+        if (this.quick) throw err;
         if (!loadFailed) notify({ title: this.ui.loadError(String(err)), level: "warning" });
         loadFailed = true;
       }
@@ -166,7 +170,7 @@ export default class Todo extends View {
           if (this.files.size) cx.spawn(() => this.archiveAndCleanup());
         }
       }
-      if (this.overlay) return;
+      if (this.quick) return;
       // 宿主监听会拒绝（全部 mod 合计超过 64 个目录、目录暂时不存在），也可能漏事件；
       // 所以出错时退避重试，平时每分钟兜底重读一次，不让面板永久停在旧内容上。
       let watch;
@@ -400,7 +404,7 @@ export default class Todo extends View {
     if (this.loadError) return div().p(16).text_color(t.blocked).child(this.ui.loadError(this.loadError));
     if (!this.ready) return div().p(16).text_color(t.dim).child("…");
     // 侧栏复用的进展 tab 可能正显示脑图。布局会保留 props.jump，只消费本次点击的请求。
-    const request = this.board &&
+    const request = this.board && !this.overview &&
       /** @type {{key: string | null, tab: string | null, space: string | null} | null} */ (shared("docket.projectJump"));
     let jump;
     if (request && (!request.space || focused()?.space === request.space) &&
@@ -410,7 +414,7 @@ export default class Todo extends View {
       setShared("docket.projectJump", null);
     }
     this.refreshAges(cx);
-    if (this.overlay) return this.renderQuick(t);
+    if (this.quick) return this.renderQuick(t);
     if (this.tree) return renderTree(this, t);
     if (this.board) return renderProjects(this, t, jump);
     if (!this.isPanel) return div().p(16).text_color(t.dim).child(this.ui.unknownView);
@@ -536,6 +540,10 @@ export default class Todo extends View {
     else run("tab.new", { mod: MOD_NAME, props: { view: "projects", ...(key && { jump: key }) }, name: this.ui.projects });
   }
 
+  openOverview() {
+    openOverlay({ mod: MOD_NAME, props: { view: "overview" }, kind: "window", key: MOD_NAME + ".overview", keep: true, width: 1150, height: 760 });
+  }
+
   // files：当前视图里显示着“全部通过”的项目文件，默认按侧栏算（只有“项目”页签显示）；进展页传自己的。
   // 确认态所在项目不在其中（离开该视图、项目被筛掉或消失、已无验收候选）就取消“确认通过”（触屏切页不一定有移开事件）。
   keepBulk(files = this.filter === "project" ? acceptFiles(this.items()) : new Set()) {
@@ -573,7 +581,9 @@ export default class Todo extends View {
         .child(div().text_size(11.5).text_color(t.dim).child(this.ui.openCount(open)))
         .child(div().id("open-board").ml(8).px(6).rounded(4).text_size(11.5).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.ui.openBoard)
-          .on_click(() => this.openProjects()).child(this.ui.progress)))
+          .on_click(() => this.openProjects()).child(this.ui.progress))
+        .child(div().id("open-overview").ml(6).px(6).rounded(4).text_size(11.5).text_color(t.muted).cursor_pointer()
+          .hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.openOverview()).child(this.ui.mapOverview)))
       .when(!configured || !this.skillMatches, (el) => el.child(
         v_flex().px(10).pb(6).gap(2)
           .child(div().text_color(t.muted).child(configured ? this.ui.renderNeeded : this.ui.unconfigured))

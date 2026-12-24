@@ -35,6 +35,8 @@ export function loadConfig(home, { create = false } = {}) {
     dataHome: home,
     todoDir,
     hubSpace: saved?.hubSpace ?? "todo-hub",
+    overviewFiles: saved?.overviewFiles,
+    overviewGroups: saved?.overviewGroups ?? {},
     agents,
     policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", notesFile: null, autoCleanup: true, ...saved?.policy },
     configured: saved !== null,

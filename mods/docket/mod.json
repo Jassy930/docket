@@ -9,6 +9,11 @@
   },
   "palette": [
     {
+      "title": "全局总览 / Global overview",
+      "command": "docket.overview",
+      "words": "todo global overview mind map 全局 总览 脑图"
+    },
+    {
       "title": "新建事项 / New task",
       "command": "mod.open",
       "args": {

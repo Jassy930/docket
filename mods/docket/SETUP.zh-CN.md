@@ -24,7 +24,7 @@ NAME=docket
 MOD="$APP/mods/$NAME"
 ```
 
-如重名，选未占用的 `NAME`，重设 `MOD="$APP/mods/$NAME"`。用以下命令在 mods 外准备工作副本，`STAGE=$(mktemp -d) && cp -R "$SRC/." "$STAGE/" && SRC="$STAGE"`。在副本里把 `main.js` 的 `MOD_NAME`、`mod.json` 的两个命令目标（`mod.open` 的 `args.name`、`tab.new` 的 `args.mod`）改成新名字。进展 tab 保留原显示名。改名后的 mod 仍读取同一份数据目录。把准备好的 mod 复制到新目录。
+如重名，选未占用的 `NAME`，重设 `MOD="$APP/mods/$NAME"`。用以下命令在 mods 外准备工作副本，`STAGE=$(mktemp -d) && cp -R "$SRC/." "$STAGE/" && SRC="$STAGE"`。在副本里把 `main.js` 的 `MOD_NAME`、`mod.json` 的命令目标（`mod.open` 的 `args.name`、所有 `tab.new` 的 `args.mod`，以及 `docket.overview` 的 `docket` 前缀）改成新名字。进展 tab 保留原显示名。改名后的 mod 仍读取同一份数据目录。把准备好的 mod 复制到新目录。
 
 ```sh
 mkdir -p "$APP/mods" && mkdir "$MOD" && cp -R "$SRC/." "$MOD/"
@@ -178,7 +178,7 @@ herdr-app check "$MOD"
    BACKUP=$(mktemp "$APP/layout-backup.XXXXXX") && cp -p "$FILE" "$BACKUP"
    ```
 
-2. 在布局文件顶层的 `children` 数组中，删除 `content.mod` 与实际安装目录名完全相同的整个侧栏块。安装时改过名就用改后的名字，保留相邻块和其他布局设置。保存布局。对当前显示的布局，等 Herdr 重新加载并确认右侧栏已消失。如果还开着该 mod 的“项目进展”tab 或“新建事项”弹窗，也先关闭对应视图。
+2. 在布局文件顶层的 `children` 数组中，删除 `content.mod` 与实际安装目录名完全相同的整个侧栏块。安装时改过名就用改后的名字，保留相邻块和其他布局设置。保存布局。对当前显示的布局，等 Herdr 重新加载并确认右侧栏已消失。一并关闭该 mod 的项目进展 tab、脑图 tab、新建事项弹窗和全局总览窗口。
 3. 移除安装汇报里记录的 mod 目录。用 `readlink` 核对每个已安装的 skill 链接后，再用 `unlink` 解除链接。删除数据目录前备份要保留的事项和归档。数据目录外的事项文件和归档留在原处。
 4. 布局重新加载后，再运行 `herdr-app status`，确认 JSON 中为 `"errors": []`。若仍报 `mod … does not exist`，按实际安装名排查当前布局和安装汇报中的布局是否残留引用。汇报剩余错误和布局备份路径。
 

@@ -62,9 +62,10 @@ export function layoutMap(title, items, folded) {
 }
 
 export function canDrop(items, from, to) {
-  if (!items[from] || from === to) return false;
-  if (to === -1) return items[from].indent > 0;
-  if (!items[to]) return false;
+  if (!items[from] || items[from].virtual || from === to) return false;
+  if (to === -1) return (items[from].sourceIndent ?? items[from].indent) > 0;
+  if (!items[to] || items[from].file !== items[to].file) return false;
+  if (items[to].virtual) return (items[from].sourceIndent ?? items[from].indent) > 0;
   for (let k = from + 1; k <= to; k++) if (items[k].indent <= items[from].indent) return true;
   return to < from;
 }
