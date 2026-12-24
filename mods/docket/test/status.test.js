@@ -84,9 +84,13 @@ test("只更新了现状的事项也进最近", () => {
   expect(itemViews(items, "2030-05-03").recent).toEqual([0]);
 });
 
-test("只有详情和汇报的事项派发时仍带详情", () => {
+test("派发保留详情、现状和 prompt，将历史与执行要求分开", () => {
   const [only, withPrompt] = parse(["- [ ] A", "  背景", "  > 汇报（2030-05-02，leader）：已开始",
-    "- [ ] B", "  背景", "  > 做索引"].join("\n"));
-  expect(dispatchTask("zh", only)).toContain("A。背景 汇报（2030-05-02，leader）：已开始");
-  expect(dispatchTask("zh", withPrompt)).toContain("B。做索引（");
+    "- [ ] B", "  " + zhStatus, "  背景", "  > 做索引"].join("\n"));
+  expect(dispatchTask("zh", only)).toContain("A。详情 背景。历史记录（保留已有决定与约束） 汇报（2030-05-02，leader）：已开始");
+  const message = dispatchTask("zh", withPrompt);
+  expect(message).toContain("B。详情 背景");
+  expect(message).toContain("当前进展 2030-05-02 · 索引做完，等你验收。");
+  expect(message).toContain("执行要求 做索引（");
+  expect(dispatchTask("en", withPrompt)).toContain("Details 背景. Current progress 2030-05-02 · 索引做完，等你验收。. Instructions 做索引");
 });

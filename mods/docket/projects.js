@@ -8,6 +8,7 @@ import {
   slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, projectJump, attachmentDir, summary, timeline,
   acceptFiles,
 } from "./todo.js";
+import { projectOutline } from "./map-source.js";
 
 // Segment colors follow the same order as the state icons.
 export const STATES = {
@@ -98,13 +99,16 @@ export function renderProjects(v, t, jumpKey = null) {
   for (const k of keys) {
     if (pick !== undefined && k !== pick) continue;
     const { header, rows, footer } = projectList(v, t, k, groups.get(k), m, sel);
+    const file = m.all[groups.get(k)[0]].file;
     list.push(header);
-    for (const i of rows) {
+    for (const item of projectOutline(file, v.files.get(file), v.config.overviewGroups, rows.map(i => m.all[i]))) {
+      if (item.virtual) { list.push(v.mapSection(t, item)); continue; }
+      const i = m.all.findIndex(it => it.file === item.file && it.line === item.line && it.nth === item.nth);
       if (jump?.index === i) {
         v.projectScroll.scroll_to_item(list.length);
         v.detailScroll.scroll_to_item(0);
       }
-      list.push(row(v, t, i, m, sel, related));
+      list.push(row(v, t, i, m, sel, related, item.indent));
     }
     if (footer) list.push(footer);
   }
@@ -171,7 +175,7 @@ function projectList(v, t, k, idx, m, sel) {
 }
 
 // 紧凑行：状态、标题、状态标签、子事项色块、上游满足度 ⬅、下游被卡数 ➡、agent。点击选中，悬停高亮上下游。
-function row(v, t, i, m, sel, related) {
+function row(v, t, i, m, sel, related, indent = m.all[i].indent) {
   const it = m.all[i];
   const key = keyOf(it);
   const on = i === sel;
@@ -180,7 +184,7 @@ function row(v, t, i, m, sel, related) {
   const kids = [];
   if (it.indent === 0) for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
   const sub = subProgress(m.all, i);
-  return h_flex().id(`row-${i}`).h(30).pl(6 + it.indent * 9).pr(8).gap(8).items_center().rounded(6).cursor_pointer()
+  return h_flex().id(`row-${i}`).h(30).pl(6 + indent * 9).pr(8).gap(8).items_center().rounded(6).cursor_pointer()
     .border_l_2().border_color(on || related?.has(i) ? t.accent : on ? t.selected : t.background)
     .bg(on ? t.selected : t.background).hover((s) => s.bg(on ? t.selected : t.hover))
     .when(Boolean(related) && !related.has(i), (el) => el.opacity(0.35))
@@ -315,7 +319,7 @@ function inspector(v, t, i, m) {
   const ctx = { spaces: m.spaces, agents: m.live };
   const f = v.info(t, it, ctx);
   const unmet = unmetDeps(m.all, it);
-  const chips = v.chips(t, it, i, ctx, f, Boolean(it.group), false);
+  const chips = v.chips(t, it, i, ctx, f, Boolean(it.group), false, false);
   const kids = [];
   for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
   const down = m.graph.down[i];
@@ -334,6 +338,7 @@ function inspector(v, t, i, m) {
     f.picking && v.picker(t, it, i, ctx),
     v.isRejecting(it) && v.noteField(t),
     v.isCommenting(it) && v.commentField(t),
+    v.sessionCard(t, it, f),
     statusBlock(v, t, it, chips),
     ...processBlock(v, t, it, i),
     it.deps.length > 0 && section(t, v.ui.prerequisites(it.deps.length - unmet.length, it.deps.length), it.deps.map((id) => {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OVERVIEW, mapParents, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "../map-source.js";
+import { OVERVIEW, mapParents, overviewSource, overviewItems, projectOutline, sameSource, sourceContext, sourceSelection, taskContext } from "../map-source.js";
 import { add, addChild, moveBranch, moveItem, parseFile, renameItem, subProgress, toggle, treeContext } from "../todo.js";
 import { canDrop } from "../mindmap.js";
 
@@ -10,6 +10,43 @@ const files = new Map([
   ["_inbox.md", "- [ ] 未归属\n"],
 ]);
 const groups = { "office.md": "办公日常运维" };
+
+test("项目图和列表复用全局分类，过滤完成项仍保留层级，操作定位原文", () => {
+  const text = "- [ ] B id:b\n- [ ] A id:a\n  - [x] 完成\n- [ ] 同名\n- [ ] 同名\n";
+  const groups = { "office.md": { title: "办公", sections: [
+    { path: ["A", "下级"], ids: ["a"] }, { path: ["B"], ids: ["b"] },
+  ] } };
+  const source = parseFile("office.md", text), projected = overviewItems(new Map([["office.md", text]]), groups);
+  const m = { file: "office.md", text, items: projected };
+  const a = projected.findIndex(it => it.id === "a");
+  expect(sourceContext(m, a).index).toBe(1);
+  expect(sourceContext(m, 1).index).toBe(-1);
+  expect(sourceContext(m, -1).file).toBe("office.md");
+  expect(sourceSelection(projected, "office.md", text, 1)).toBe(a);
+  const shown = projectOutline("office.md", text, groups, source.filter(it => !it.done));
+  expect(shown.map(it => [it.title, it.indent])).toEqual([
+    ["A", 0], ["下级", 2], ["A", 4], ["B", 0], ["B", 2], ["同名", 0], ["同名", 0],
+  ]);
+  expect(shown.filter(it => !it.virtual).map(it => [it.line, it.nth])).toEqual([source[1], source[0], source[3], source[4]].map(it => [it.line, it.nth]));
+  expect(projectOutline("office.md", text, groups, [source[2]]).map(it => it.title)).toEqual(["A", "下级", "完成"]);
+  expect(parseFile("office.md", toggle(text, source[1].line, 0))[1].done).toBe(true);
+});
+
+test("派发普通事项只取原子树，分类负责事项取同源成员，跨项目挂接不混入范围", () => {
+  const groups = { "office.md": { title: "办公", sections: [
+    { path: ["采集"], ids: ["job"], under: "capture" }, { path: ["费用"], ids: ["cost"] },
+  ] } };
+  let text = "- [ ] 成员 id:job agent:worker\n  - [ ] 子项\n- [ ] 费用 id:cost\n";
+  const node = overviewItems(new Map([["office.md", text]]), groups)[1];
+  text += "- [ ] 协调 id:" + node.ownerId + " agent:owner\n";
+  const items = parseFile("office.md", text);
+  expect(taskContext(text, items[0], groups).children.map(it => it.title)).toEqual(["子项"]);
+  const context = taskContext(text, items[3], groups);
+  expect(context.parents.map(it => it.title)).toEqual(["办公"]);
+  expect(context.children.map(it => it.title)).toEqual(["成员", "子项"]);
+  expect(context.children.every(it => it.file === "office.md")).toBe(true);
+  expect(taskContext("- [ ] 其他", items[3], groups)).toBe(null);
+});
 
 test("分类负责人留在源文件顶层，跨项目展示、目标回落和单项目图共用同一会话", () => {
   const config = { "office.md": { title: "Office", sections: [

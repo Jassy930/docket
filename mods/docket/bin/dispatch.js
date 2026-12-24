@@ -6,7 +6,7 @@ import { projectFile, slug } from "../todo.js";
 import { launchArgs } from "../agents.js";
 import { readConfig, loadItems, findItem, moveItem, readAgentCache, localMachine } from "./config.js";
 import { sendToAgent, getAgent, findLead, findHub, projectFolder } from "./lead.js";
-import { mapParents } from "../map-source.js";
+import { mapParents, taskContext } from "../map-source.js";
 
 const config = readConfig();
 const words = ui[config.lang];
@@ -113,13 +113,21 @@ if (to) {
   if (!space) die(words.unknownSpace(token));
 }
 
+if (!to) {
+  try { launchArgs(cache, space.machine ?? localMachine, config, agent, "", live); }
+  catch (err) { die(err.message); }
+  if (item.group === null) {
+    try { item = moveItem(config, item, space.name, { withParent: true }); } catch (err) { die(err.message); }
+  }
+}
 const lead = findLead(space);
 const caller = process.env.HC_TERMINAL_ID;
 const callerInfo = caller && live.find((t) => t.address === caller);
 const callerAgent = inSpace(caller, space) && getAgent(caller, callerInfo);
+const sourceText = await Bun.file(config.todoDir + "/" + item.file).text();
 let parent;
 if (map) {
-  const ancestors = mapParents(await Bun.file(config.todoDir + "/" + item.file).text(), item, config.overviewGroups);
+  const ancestors = mapParents(sourceText, item, config.overviewGroups);
   if (!ancestors) die(words.mapBusy);
   parent = [...ancestors, lead].find(id => {
     const agent = id !== to && inSpace(id, space) && getAgent(id);
@@ -138,8 +146,12 @@ const childSpace = Bun.$.escape(space.name);
 // 不换行：task 是粘贴进去回车发送的，一段话最稳。
 const attachSpace = item.group ?? (to ? "_inbox" : space.name);
 const attachCommand = words.attachCommand(Bun.$.escape(import.meta.dir + "/attach.js"), Bun.$.escape(attachSpace));
+const context = taskContext(sourceText, item, config.overviewGroups);
+if (!context) die(words.mapBusy);
+context.file = config.todoDir + "/" + item.file;
+context.dependencies = item.deps.map(id => items.find(it => it.id === id) ?? { id });
 const task = dispatchTask(config.lang, item, to, reportCommand, space.machine ? localMachine : null, null, attachCommand,
-  childDispatchCommand, childSpace);
+  childDispatchCommand, childSpace, context);
 
 let res;
 if (to) {
@@ -150,9 +162,6 @@ if (to) {
   let launch;
   try { launch = launchArgs(cache, space.machine ?? localMachine, config, agent, task, live); }
   catch (err) { die(err.message); }
-  if (item.group === null) {
-    try { item = moveItem(config, item, space.name, { withParent: true }); } catch (err) { die(err.message); }
-  }
   try { res = startChild(space, projectFolder(space), item.title, launch, parent); }
   catch (err) { die(err.message); }
 }

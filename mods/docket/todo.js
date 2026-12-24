@@ -24,7 +24,7 @@ const TAG = /(^|\s)#(?!\d+(?=\s|$))([^\s#]+)(?=\s|$)/g;
 // detail 是紧跟在事项下面、缩进更深的非事项行（Markdown 列表项的续行），去掉缩进后用换行连起来，没有就是 ""；
 // 其中以 ">" 开头的行（引用行）是给 agent 的 prompt，单独放进 prompt（去掉 "> "），不算进 detail。
 // 详情第一行如果是 leader 写的现状行（格式见 promptLine 的 status），放进 status: { date, text }，不算进 detail。
-// detail 给人看，prompt 给 agent：派发时有 prompt 就发“标题 + prompt”，没有才发“标题 + 详情”。
+// detail 给人看，prompt 给 agent。派发同时携带详情、现状和执行要求。
 export function parse(text, group = null) {
   const seen = new Map();
   const items = [];

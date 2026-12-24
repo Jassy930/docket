@@ -275,6 +275,8 @@ test("派发收件箱孙项时移动顶层整块，按目标文件中的新序�
   expect(read(dest)).toBe(previous + block.replace(child + "\n      >", child + " agent:sample-worker\n      >"));
   const prompt = JSON.parse(read(join(root, "launch.json"))).task;
   expect(prompt).toContain("只校对终稿");
+  expect(prompt).toContain("来源文件 " + dest);
+  expect(prompt).toContain("--nth 4");
   expect(prompt).toContain(`bun ${Bun.$.escape(join(bin, "attach.js"))} "<事项当前整行>" --space demo`);
 });
 
@@ -1732,5 +1734,162 @@ test("收件箱派发锁定打开时的项目，单项目询问发出时的文�
     render();
     expect(handlers.has("map-send")).toBe(false);
     expect(calls).toHaveLength(2);
+  } finally { restore(); }
+});
+
+test("项目脑图重排后修改同名项仍定位原行，列表与侧栏共享分类并能打开分组详情", async () => {
+  const { panel, render, pointer, fire, submit, handlers, click, labels, restore } = await mapPanel("", {
+    props: () => ({ view: "projects" }),
+  });
+  try {
+    const text = "- [ ] B id:b\n- [ ] A id:a\n- [ ] 同名\n- [ ] 同名\n";
+    panel.files = new Map([["demo.md", text]]);
+    panel.config.overviewGroups = { "demo.md": { title: "办公", sections: [
+      { path: ["分类A", "下级"], ids: ["a"] }, { path: ["分类B"], ids: ["b"] },
+    ] } };
+    panel.edit = (cx, file, change, saved) => {
+      panel.files = new Map(panel.files).set(file, change(panel.files.get(file)));
+      saved?.(cx);
+    };
+    render();
+    const section = [...handlers.keys()].find(id => id.startsWith("section-") && id.endsWith("%E4%B8%8B%E7%BA%A7"));
+    expect(labels.has("▸ 分类A")).toBe(true);
+    click(section);
+    expect(panel.tree).toBe(true);
+    expect(panel.treeMap.items[panel.treeMap.selected].title).toBe("下级");
+    expect(handlers.has("map-inspector")).toBe(true);
+    const a = panel.treeMap.items.findIndex(it => it.id === "a");
+    fire("expand"); render();
+    pointer(a, "on_mouse_down", 2);
+    panel.treeInput.set_value("改名A"); submit(); render();
+    expect(panel.files.get("demo.md")).toBe(text.replace("A id:a", "改名A id:a"));
+    expect(panel.treeMap.items[panel.treeMap.selected].id).toBe("a");
+    const last = panel.treeMap.items.length - 1;
+    pointer(last, "on_mouse_down"); pointer(last, "on_window_mouse_up"); render();
+    fire("done"); render();
+    expect(panel.fileItems("demo.md").slice(-2).map(it => it.done)).toEqual([false, true]);
+    panel.tree = false; panel.isPanel = true; panel.filter = "project";
+    panel.expandedProjects = new Set(); panel.skillMatches = true;
+    handlers.clear(); panel.renderPanel(theme);
+    expect(handlers.has(section)).toBe(true);
+    expect(panel.fileItems("demo.md").map(it => it.indent)).toEqual([0, 0, 0, 0]);
+  } finally { restore(); }
+});
+
+test("已关联会话可跳转，原生状态、名称和持续时间实时更新，结束后保留绑定禁用跳转", async () => {
+  let live = [{ address: "owner", app: "codex", status: "working", space_name: "demo", tab_name: "建模", since: Date.now() - 5 * 60_000 }];
+  const calls = [];
+  const { panel, pointer, render, click, labels, handlers, restore } = await mapPanel("- [ ] 建模 agent:owner\n", {
+    agents: () => live, run: (...args) => calls.push(args),
+  });
+  try {
+    pointer(0, "on_mouse_down"); pointer(0, "on_window_mouse_up"); render();
+    expect(labels.has(panel.ui.working)).toBe(true);
+    expect(labels.has("owner · codex · 建模")).toBe(true);
+    expect(labels.has(panel.ui.mapStateAge(panel.ui.minutes(5)))).toBe(true);
+    click("session-open-owner");
+    expect(calls).toEqual([["agent.focus", { terminal: "owner" }]]);
+    for (const state of ["blocked", "done", "idle"]) {
+      live = [{ ...live[0], status: state, tab_name: "新名称" }]; render();
+      expect(labels.has(panel.ui[{ blocked: "blocked", done: "finished", idle: "idle" }[state]])).toBe(true);
+      expect(labels.has("owner · codex · 新名称")).toBe(true);
+    }
+    live = []; render();
+    expect(labels.has(panel.ui.ended)).toBe(true);
+    expect(handlers.has("session-open-owner")).toBe(false);
+    expect(panel.files.get("_inbox.md")).toContain("agent:owner");
+  } finally { restore(); }
+});
+
+test("项目进展派发也采用同源上级规则，任务同时带详情、进展、prompt、子项和依赖", async () => {
+  sessions({ workers: [{ address: "sample-parent", state: "live", foreground: { name: "codex" }, status: { app: "codex", state: "idle" }, labels: {} }] });
+  const state = JSON.parse(read(join(root, "state.json")));
+  state.spaces[0].tabs.push({ terminals: [{ terminal: "sample-parent" }] });
+  writeFileSync(join(root, "state.json"), JSON.stringify(state));
+  await cache(hostname(), [entry("writer")]);
+  const source = "- [ ] 父任务 id:parent agent:sample-parent\n  上级约束\n  - [ ] 执行 id:job dep:ready\n    详情禁止改生产\n    现状第二行\n    > 只做本地修改\n    > 决定（2030-01-01，用户）：保持暂停任务\n    - [ ] 验收 agent:existing #待确认\n- [x] 准备 id:ready\n";
+  // 现状必须为详情第一行，才能进入独立 status 字段。
+  const text = source.replace("    详情禁止", "    现状（2030-01-01，leader）：等待本地验证\n    详情禁止");
+  writeFileSync(join(data, "todo/demo.md"), text);
+  save("config.json", { policy: { defaultAgent: "writer" } });
+  const { panel, render, click, restore } = await mapPanel("", {
+    props: () => ({ view: "projects" }), spaces: () => [{ id: "s", name: "demo" }], notify() {},
+  });
+  try {
+    panel.files = new Map([["demo.md", text]]);
+    panel.localMachine = hostname(); panel.agentCache = await Bun.file(join(data, "agents.json")).json();
+    panel.refreshAgents = async () => {};
+    render(); click("row-1"); click("act-go-1"); click("new-1-writer");
+    await panel.writing;
+    const launched = JSON.parse(read(join(root, "launch.json")));
+    expect(launched.parent).toBe("sample-parent");
+    const prompt = launched.task;
+    for (const part of ["demo.md", "所属层级 父任务 / 执行", "上级约束", "详情禁止改生产", "等待本地验证", "只做本地修改", "保持暂停任务", "id:ready", "验收 agent:existing #待确认", "继续派发"]) expect(prompt).toContain(part);
+  } finally { restore(); }
+});
+
+test("分类负责事项的新建和续派均携带分类成员，普通项目仍使用原任务范围", async () => {
+  sessions(); await cache(hostname(), [entry("writer")]);
+  const groups = { "demo.md": { title: "办公", sections: [
+    { path: ["云", "账单"], ids: ["cost"] }, { path: ["网络"], ids: ["net"] },
+  ] } };
+  const { overviewItems } = await import("../map-source.js");
+  let text = "- [ ] 收账单 id:cost\n  账号需要核实\n  - [ ] 子项 #待确认\n- [ ] 换网络 id:net\n  不应混入\n";
+  const section = overviewItems(new Map([["demo.md", text]]), groups).find(it => it.title === "账单");
+  const line = "- [ ] 统筹账单 id:" + section.ownerId;
+  text += line + "\n  > 只汇总，不恢复暂停任务\n";
+  writeFileSync(join(data, "todo/demo.md"), text);
+  save("config.json", { policy: { defaultAgent: "writer" }, overviewGroups: groups });
+  let r = cli("dispatch", line, "--space", "demo", "--map");
+  expect(r.code, r.err).toBe(0);
+  let prompt = JSON.parse(read(join(root, "launch.json"))).task;
+  expect(prompt).toContain("收账单"); expect(prompt).toContain("账号需要核实");
+  expect(prompt).toContain("子项 #待确认"); expect(prompt).not.toContain("换网络");
+  expect(prompt).toContain("只汇总，不恢复暂停任务");
+  sessions({ workers: [{ address: "assigned", state: "live", foreground: { name: "codex" }, status: { app: "codex", state: "idle" }, labels: {} }] });
+  const state = JSON.parse(read(join(root, "state.json")));
+  state.spaces[0].tabs.push({ terminals: [{ terminal: "assigned" }] });
+  writeFileSync(join(root, "state.json"), JSON.stringify(state));
+  writeFileSync(join(data, "todo/demo.md"), text.replace(line, line + " agent:assigned"));
+  r = cli("dispatch", line + " agent:assigned", "--space", "demo", "--map", "--to", "assigned");
+  expect(r.code, r.err).toBe(0);
+  prompt = JSON.parse(read(join(root, "sent.jsonl")).trim()).message;
+  expect(prompt).toContain("收账单"); expect(prompt).not.toContain("换网络");
+});
+
+test("收件箱移入项目后按目标分类负责人派发，正文使用迁移后的文件", async () => {
+  mapSessions([mapWorker("owner")]); await cache(hostname(), [entry("codex")]);
+  const groups = { "demo.md": { title: "办公", sections: [{ path: ["费用"], ids: ["cost"] }] } };
+  const { overviewItems } = await import("../map-source.js");
+  const line = "- [ ] 账单 id:cost";
+  const section = overviewItems(new Map([["demo.md", line]]), groups)[1];
+  writeFileSync(join(data, "todo/demo.md"), "- [ ] 统筹费用 id:" + section.ownerId + " agent:owner\n");
+  writeFileSync(join(data, "todo/_inbox.md"), line + "\n");
+  save("config.json", { policy: { defaultAgent: "codex" }, overviewGroups: groups });
+  const r = cli("dispatch", line, "--map", "--from-inbox", "--space", "demo");
+  expect(r.code, r.err).toBe(0);
+  expect(JSON.parse(r.out)).toMatchObject({ parent: "owner", reportTo: "owner" });
+  const prompt = JSON.parse(read(join(root, "launch.json"))).task;
+  expect(prompt).toContain("所属层级 办公 / 费用 / 账单");
+  expect(prompt).toContain("来源文件 " + join(data, "todo/demo.md"));
+  expect(prompt).not.toContain("todo/_inbox.md");
+});
+
+test("进展页收件箱选择器锁定打开时的 space，切换 space 后仍派到原目标", async () => {
+  let active = "demo";
+  const calls = [];
+  const { panel, render, click, labels, restore } = await mapPanel("- [ ] 收件箱\n", {
+    props: () => ({ view: "projects" }), focused: () => ({ space: active }),
+    spaces: () => [{ id: "demo", name: "demo" }, { id: "other", name: "other" }],
+    exec: async (_cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; },
+  });
+  try {
+    panel.agentCache = { machines: { local: { agents: [entry("codex")] } } };
+    panel.localMachine = "local"; panel.refreshAgents = async () => {};
+    render(); click("row-0"); click("act-go-0");
+    active = "other"; render();
+    expect(labels.has(panel.ui.mapInboxTarget("demo"))).toBe(true);
+    click("new-0-codex"); await panel.writing;
+    expect(calls[0].slice(-4)).toEqual(["--map", "--from-inbox", "--space", "demo"]);
   } finally { restore(); }
 });

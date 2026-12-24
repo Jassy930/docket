@@ -10,6 +10,7 @@ import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, acceptFiles
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
 import { addTreeTask, openMap, renderTree } from "./tree.js";
+import { projectOutline } from "./map-source.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
 
 const MOD_NAME = "docket";
@@ -445,12 +446,12 @@ export default class Todo extends View {
     if (!this.ready) return div().p(16).text_color(t.dim).child("…");
     // 侧栏复用的进展 tab 可能正显示脑图。布局会保留 props.jump，只消费本次点击的请求。
     const request = this.board && !this.overview &&
-      /** @type {{key: string | null, tab: string | null, space: string | null} | null} */ (shared("docket.projectJump"));
+      /** @type {{key: string | null, tab: string | null, space: string | null, mapFile?: string} | null} */ (shared("docket.projectJump"));
     let jump;
     if (request && (!request.space || focused()?.space === request.space) &&
       (request.tab ? focused()?.tab === request.tab : props()?.jump === request.key)) {
-      this.switchView(false);
-      jump = request.key;
+      if (request.mapFile) this.showMapSection(request.mapFile, request.key);
+      else { this.switchView(false); jump = request.key; }
       setShared("docket.projectJump", null);
     }
     this.refreshAges(cx);
@@ -479,8 +480,8 @@ export default class Todo extends View {
   }
 
   // “13 分钟” / “3 小时”；没有时间就是 ""。
-  age(addr) {
-    const ms = this.ages.get(addr)?.ms;
+  age(addr, since = null) {
+    const ms = since ?? this.ages.get(addr)?.ms;
     if (!ms) return { text: "", min: 0 };
     const min = Math.max(0, Math.floor((Date.now() - ms) / 60000));
     return { min, text: min < 1 ? this.ui.now : min < 60 ? this.ui.minutes(min) : min < 1440 ? this.ui.hours(Math.floor(min / 60)) : this.ui.days(Math.floor(min / 1440)) };
@@ -570,10 +571,27 @@ export default class Todo extends View {
       .child(option(false, this.ui.projects)).child(option(true, this.ui.mapTitle));
   }
 
-  openProjects(key) {
+  showMapSection(file, id) {
+    if (this.treeMap?.draft) { this.tree = true; return; }
+    openMap(this, file, id);
+    this.tree = true;
+    this.bulk = this.hovered = this.picking = null;
+  }
+
+  mapSection(t, item, done = false) {
+    return h_flex().id((done ? "done-section-" : "section-") + item.id).pl(8 + item.indent * 7).py(6).gap(6).items_center()
+      .text_color(t.muted).text_size(12).font_semibold().rounded(5).cursor_pointer().hover(s => s.bg(t.hover))
+      .tooltip(this.ui.mapDetails).on_click((_e, cx) => {
+        if (this.board) this.showMapSection(item.file, item.id);
+        else this.openProjects(item.id, item.file);
+        cx.notify();
+      }).child("▸ " + item.title);
+  }
+
+  openProjects(key, mapFile = null) {
     const space = currentSpace();
     const tab = findTab(space, "projects");
-    if (key || tab) setShared("docket.projectJump", { key: key ?? null, tab: tab?.id ?? null, space: space?.id ?? null });
+    if (key || tab) setShared("docket.projectJump", { key: key ?? null, tab: tab?.id ?? null, space: space?.id ?? null, ...(mapFile && { mapFile }) });
     if (tab) run("tab.select", { id: tab.id });
     else run("tab.new", { mod: MOD_NAME, props: { view: "projects", ...(key && { jump: key }) }, name: this.ui.projects });
   }
@@ -665,7 +683,13 @@ export default class Todo extends View {
         .when(review > 0, (el) => el.child(this.acceptAllButton(t, file, k, review)))
         .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(this.ui.switchSpace)
           .on_click(() => run("space.select", { id: sp.id })));
-      const rows = [header, ...open.map(i => this.row(t, items[i], i, ctx))];
+      const outline = (indices, completed = false) => projectOutline(file, this.files.get(file), this.config.overviewGroups, indices.map(i => items[i]))
+        .map(item => {
+          if (item.virtual) return this.mapSection(t, item, completed);
+          const i = items.findIndex(it => it.file === file && it.line === item.line && it.nth === item.nth);
+          return this.row(t, items[i], i, ctx, item.indent);
+        });
+      const rows = [header, ...outline(open)];
       if (done.length) {
         const expanded = this.expandedProjects.has(file);
         rows.push(div().id(`done-${file}`).mx(2).px(6).py(3).text_size(12).text_color(t.muted).cursor_pointer()
@@ -675,7 +699,7 @@ export default class Todo extends View {
             localStorage.setItem("expandedProjects", JSON.stringify([...this.expandedProjects]));
             cx.notify();
           }).child(`${expanded ? "▾" : "▸"} ${this.ui.doneCount(done.length)}`));
-        if (expanded) rows.push(...done.map(i => this.row(t, items[i], i, ctx)));
+        if (expanded) rows.push(...outline(done, true));
       }
       return rows;
     });
@@ -685,10 +709,24 @@ export default class Todo extends View {
     return div().id(id).px(6).rounded(4).text_size(11).bg(t.raised).text_color(color).child(text);
   }
 
+  sessionCard(t, it, f) {
+    if (!it.agent) return div().text_color(t.dim).child(this.ui.mapUnlinked);
+    const a = f.ag, age = a && this.age(it.agent, a.since);
+    return v_flex().id("session-" + it.agent).p(10).gap(6).rounded(8).border_1().border_color(t.border).bg(t.background)
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_1().text_size(12).font_semibold().text_color(t.dim).child(this.ui.mapSessionState))
+        .child(div().text_size(12).text_color(!a ? t.dim : a.status === "blocked" ? t.blocked : a.status === "working" ? t.working : t.muted)
+          .child(a ? this.ui[STATUS[a.status]] ?? a.status : this.ui.ended)))
+      .child(div().text_color(t.foreground).child([it.agent, a?.app, a?.tab_name || a?.title].filter(Boolean).join(" · ")))
+      .when(Boolean(age?.text), el => el.child(div().text_size(11.5).text_color(t.dim).child(this.ui.mapStateAge(age.text))))
+      .when(Boolean(a), el => el.child(div().id("session-open-" + it.agent).cursor_pointer().text_color(t.accent)
+        .hover(s => s.text_color(t.foreground)).on_click(() => run("agent.focus", { terminal: it.agent })).child(this.ui.switchAgent + " ↗")));
+  }
+
   // ▶ 展开的选择区：开新会话 / 发给已有会话继续推进 / 只关联（写 agent:，不发消息）。
   // 已有会话取事项所在 space 里的 agent，没有 space 就取当前 space；原会话排第一。
   picker(t, it, i, ctx, map = null) {
-    const target = map ? this.mapSessionSpace : currentSpace()?.name;
+    const target = this.mapSessionSpace;
     const space = it.group ?? (target && slug(target));
     const sessions = [...ctx.agents.values()]
       .filter((a) => slug(a.space_name) === space)
@@ -703,13 +741,13 @@ export default class Todo extends View {
       .when(map, el => el.max_w(280).truncate())
       .hover((s) => s.bg(t.selected)).tooltip(tip).on_click(f);
     return v_flex().gap(6)
-      .when(map && !map.link && !it.group && target, el => el.child(div().text_color(t.working).child(this.ui.mapInboxTarget(target))))
-      .when(!map?.link && (!map || space), el => el.child(line(this.ui.newSession, available.length ? available.map((a) =>
-        pick(`new-${i}-${a.key}`, a.name, this.ui.startAgent(a.name), (_e, cx) => this.dispatch(cx, it, { agent: a.key, map: !!map, target })))
+      .when(!map?.link && !it.group && target, el => el.child(div().text_color(t.working).child(this.ui.mapInboxTarget(target))))
+      .when(!map?.link && space, el => el.child(line(this.ui.newSession, available.length ? available.map((a) =>
+        pick(`new-${i}-${a.key}`, a.name, this.ui.startAgent(a.name), (_e, cx) => this.dispatch(cx, it, { agent: a.key, map: true, target })))
         : [div().text_color(t.dim).child(this.ui.noAgents)])))
       .when(!map?.link && Boolean(it.agent), (el) => el.child(line(this.ui.resume, [
         pick(`to-${i}`, label(ctx.agents.get(it.agent) ?? { address: it.agent }), this.ui.resumeIn(it.agent),
-          (_e, cx) => this.dispatch(cx, it, { to: it.agent, map: !!map }))])))
+          (_e, cx) => this.dispatch(cx, it, { to: it.agent, map: true }))])))
       .when(map?.link && !sessions.length, el => el.child(div().text_color(t.dim).child(this.ui.mapNoSessions)))
       .when((!map || map.link) && sessions.length > 0, (el) => el.child(line(this.ui.linkOnly, sessions.map((a) =>
         pick(`ln-${i}-${a.address}`, label(a), this.ui.linkAgent(a.address), (_e, cx) => {
@@ -729,7 +767,7 @@ export default class Todo extends View {
       dueColor: it.done ? t.dim : due?.level === "overdue" ? t.blocked : due?.level === "today" ? t.working : t.muted,
       sp: ctx.spaces.find((sp) => slug(sp.name) === it.group),
       ag: it.agent && ctx.agents.get(it.agent),
-      agAge: it.agent ? this.age(it.agent) : { text: "", min: 0 },
+      agAge: it.agent ? this.age(it.agent, ctx.agents.get(it.agent)?.since) : { text: "", min: 0 },
       busy: this.busy.has(key),
       picking: this.picking === key,
       // 能派发：未完成、没在确认中。已经有 agent 时也能点，用来在原会话里继续推进或换人。
@@ -777,7 +815,7 @@ export default class Todo extends View {
   }
 
   // 标签行没有内容时返回 null。withActions 为 false 时不放操作、附图和待处理评论（项目进展页把它们放进操作排）。
-  chips(t, it, i, ctx, f, showSpace, withActions = true) {
+  chips(t, it, i, ctx, f, showSpace, withActions = true, withSession = true) {
     const flagColor = { [tags.approval]: t.working, [tags.intervention]: t.blocked, [tags.acceptance]: t.done };
     const showAttachments = withActions && this.isPanel && it.attachments.length > 0;
     const showPending = withActions && it.comments.some((c) => !c.done);
@@ -790,7 +828,7 @@ export default class Todo extends View {
         this.chip(t, `cp-${i}`, this.ui.pendingCount(it.comments.filter((c) => !c.done).length), t.working).tooltip(this.ui.commentPendingTip)))
       .when(withActions, (el) => el.children(this.actions(t, it).map((a) => this.chip(t, `${a.id}-${i}`, a.label, a.color)
         .cursor_pointer().hover((s) => s.bg(t.selected)).tooltip(a.tip).on_click(a.run))))
-      .when(Boolean(it.agent), (el) => el.child(
+      .when(withSession && Boolean(it.agent), (el) => el.child(
         // 点击跳到那个 agent；已结束的灰显。
         this.chip(t, `ag-${i}`, `● ${it.agent}${f.ag?.app ? ` ${f.ag.app}` : ""} ${f.ag ? this.ui[STATUS[f.ag.status]] ?? f.ag.status : this.ui.ended}${f.agAge.text ? ` · ${f.agAge.text}` : ""}`,
           // 没在工作、也没卡住，停了超过 2 小时：标黄提醒停滞。
@@ -823,11 +861,11 @@ export default class Todo extends View {
     cx.notify();
   }
 
-  row(t, it, i, ctx) {
+  row(t, it, i, ctx, indent = it.indent) {
     const f = this.info(t, it, ctx);
     // 分组时，和组同一个 space 的标签不重复显示。
     const chips = this.chips(t, it, i, ctx, f, Boolean(it.group) && this.filter !== "project");
-    return h_flex().id(`item-${i}`).gap(8).pl(8 + it.indent * 7).pr(8).py(6).rounded(6).items_start()
+    return h_flex().id(`item-${i}`).gap(8).pl(8 + indent * 7).pr(8).py(6).rounded(6).items_start()
       .hover((s) => s.bg(t.hover))
       .child(this.checkbox(t, it, i, f))
       .child(v_flex().flex_1().min_w(0).gap(3)

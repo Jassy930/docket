@@ -96,6 +96,21 @@ export function overviewItems(source, groups = {}) {
   return items;
 }
 
+// 列表只借用分类和展示缩进，操作、计数和验收仍使用原事项。
+export function projectOutline(file, text, groups, visible) {
+  if (!groups?.[file]?.sections?.length) return visible;
+  const items = overviewItems(new Map([[file, text]]), groups);
+  const key = it => it.nth + "|" + it.line;
+  const kept = new Set(visible.map(key));
+  return items.filter((it, i) => {
+    if (!it.virtual) return kept.has(key(it));
+    if (it.virtual !== "section") return false;
+    for (let k = i + 1; k < items.length && items[k].indent > it.indent; k++)
+      if (!items[k].virtual && kept.has(key(items[k]))) return true;
+    return false;
+  }).map(it => ({ ...it, indent: it.indent - 2 }));
+}
+
 // 找到最近的同项目上级会话。跨项目展示不改变汇报归属。
 export function mapParents(text, item, groups) {
   const items = overviewItems(new Map([[item.file, text]]), groups);
@@ -112,11 +127,27 @@ export function mapParents(text, item, groups) {
   return parents;
 }
 
-// 全局图的缩进只管展示，所有写入都按原文件重新定位。
+export function taskContext(text, item, groups) {
+  const items = overviewItems(new Map([[item.file, text]]), groups);
+  const index = items.findIndex(x => !x.virtual && x.line === item.line && x.nth === item.nth);
+  if (index < 0) return null;
+  const owner = items.findIndex(x => x.virtual && x.owner === items[index]);
+  const scope = owner >= 0 ? owner : index, parents = [], children = [];
+  for (let i = scope - 1, level = items[scope].indent; i >= 0 && level > 0; i--) {
+    if (items[i].indent >= level) continue;
+    parents.unshift(items[i]);
+    level = items[i].indent;
+  }
+  for (let i = scope + 1; i < items.length && items[i].indent > items[scope].indent; i++)
+    if (!items[i].virtual && i !== index) children.push(items[i]);
+  return { parents, children };
+}
+
+// 图的缩进只管展示，所有写入都按原文件重新定位。
 export function sourceContext(m, index) {
-  if (m.file !== OVERVIEW) return { file: m.file, text: m.text, items: m.items, index };
-  const item = m.items[index], file = item?.file ?? "_inbox.md";
-  const text = m.text.get(file) ?? "", items = parseFile(file, text);
+  if (!m.file) return { file: m.file, text: m.text, items: m.items, index };
+  const item = m.items[index], file = item?.file ?? (m.file === OVERVIEW ? "_inbox.md" : m.file);
+  const text = m.file === OVERVIEW ? m.text.get(file) ?? "" : m.text, items = parseFile(file, text);
   return { file, text, items, index: !item || item.virtual ? -1 : items.findIndex(it => it.line === item.line && it.nth === item.nth) };
 }
 

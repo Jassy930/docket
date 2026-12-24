@@ -23,10 +23,11 @@ const fileName = (ui, file) => file === OVERVIEW ? ui.mapOverview : !file ? ui.m
 const after = (items, i) => i < 0 ? items.length : i + 1 + subProgress(items, i).total;
 const snapshot = (v, file) => file === OVERVIEW ? overviewSource(v.files, v.config.overviewFiles) : v.files.get(file) ?? "";
 const mapItems = (v, file, text) => file === OVERVIEW ? overviewItems(text, v.config.overviewGroups)
-  : file ? v.fileItems(file, text) : parseFile("practice.md", text);
+  : file ? v.config.overviewGroups?.[file] ? overviewItems(new Map([[file, text]]), v.config.overviewGroups)
+    : v.fileItems(file, text) : parseFile("practice.md", text);
 const mapKey = it => it.file + "|" + keyOf(it);
 
-export function openMap(v, file) {
+export function openMap(v, file, section = null) {
   const [name, ...topics] = practice[v.lang];
   if (!file) v.practice ??= topics.map(([topic, ...kids], k) =>
     "- [ ] " + topic + "\n" + kids.map((kid, j) => (k < 3 && !j ? "  - [x] " : "  - [ ] ") + kid + "\n").join("")).join("");
@@ -36,7 +37,13 @@ export function openMap(v, file) {
     file, title: file ? fileName(v.ui, file) : name, text, items,
     selected: -1, folded: initialFolds(items), w: v.treeMap?.w || 950, h: v.treeMap?.h || 600,
   };
-  arrange(m);
+  if (section) {
+    m.selected = items.findIndex(it => it.virtual && it.id === section);
+    m.inspect = m.selected >= 0;
+    for (let i = m.selected - 1, level = items[m.selected]?.indent; i >= 0 && level > 0; i--)
+      if (items[i].indent < level) { m.folded.delete(i); level = items[i].indent; }
+  }
+  arrange(m, m.selected);
   v.treeMap = m;
 }
 
@@ -44,7 +51,7 @@ export function openMap(v, file) {
 function refresh(v, previous, text, selection) {
   const folded = new Set([...previous.folded].map(i => mapKey(previous.items[i])));
   const items = mapItems(v, previous.file, text);
-  let selected = selection ? previous.file === OVERVIEW
+  let selected = selection ? previous.file
     ? sourceSelection(items, selection.file, selection.text, selection.index) : selection.index : -1;
   const old = previous.items[previous.selected];
   if (!selection && previous.inspect && !previous.draft && !previous.drag && old) {

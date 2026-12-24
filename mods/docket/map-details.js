@@ -27,9 +27,8 @@ function session(v, m, t, node, link) {
     cx.notify();
   };
   return [
-    v.chips(t, it, i, ctx, f, !!it.group, false),
-    f.ag?.tab_name && div().text_color(t.muted).text_size(12).child(f.ag.tab_name),
-    !it.agent && div().text_color(t.dim).child(u.mapUnlinked),
+    v.sessionCard(t, it, f),
+    v.chips(t, it, i, ctx, f, !!it.group, false, false),
     h_flex().gap(6).flex_wrap()
       .child(button(t, "link", u.mapSession, cx => {
         v.picking = null;

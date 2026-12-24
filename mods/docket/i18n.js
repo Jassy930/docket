@@ -143,6 +143,7 @@ export const ui = {
     mapTitle: "事项脑图",
     mapOverview: "全局总览", mapAddInbox: "新增到未归属 space",
     mapSession: "关联会话", mapDispatch: "派发任务", mapAsk: "询问", mapSend: "发送", mapQuestion: "输入问题，回车发送",
+    mapSessionState: "会话状态", mapStateAge: age => "当前状态已持续 " + age,
     mapSent: addr => "已发给 " + addr, mapSentNoLog: addr => "已发给 " + addr + "，问答记录写入失败，请勿重复发送",
     mapOwner: "创建负责事项", mapOwnerTitle: title => "统筹" + title,
     mapOwnerNote: "在原项目新增一条独立事项，用于关联负责会话。已有子项保持原归属。",
@@ -327,6 +328,7 @@ export const ui = {
     mapTitle: "Task map",
     mapOverview: "Global overview", mapAddInbox: "Add to unassigned tasks",
     mapSession: "Link session", mapDispatch: "Dispatch", mapAsk: "Ask", mapSend: "Send", mapQuestion: "Enter a question and press Return",
+    mapSessionState: "Session status", mapStateAge: age => "Time in this state · " + age,
     mapSent: addr => "Sent to " + addr, mapSentNoLog: addr => "Sent to " + addr + ". History could not be saved. Avoid resending.",
     mapOwner: "Create coordinator task", mapOwnerTitle: title => "Coordinate " + title,
     mapOwnerNote: "Add a separate task to the source project to link a coordinator. Existing tasks keep their owners.",
@@ -505,12 +507,32 @@ export const ui = {
   },
 };
 
-export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null) {
+export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null, context = null) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
-  // 引用行里只有对话（汇报、决定等）没有指令时，详情仍是任务正文。
-  const instructed = item.prompt.split("\n").some((line) => line && !threadEntry(line));
-  const body = [item.title, instructed ? item.prompt : [item.detail, item.prompt].filter(Boolean).join("\n")].filter(Boolean)
-    .join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
+  const zh = lang === "zh", separator = zh ? "。" : ". ";
+  const instructions = item.prompt.split("\n").filter(line => !threadEntry(line)).join("\n");
+  const history = item.prompt.split("\n").filter(line => threadEntry(line)).join("\n");
+  const status = it => it.status ? [it.status.date, it.status.text].filter(Boolean).join(" · ") : it.detail.split("\n")[0];
+  const body = [item.title,
+    context && (zh ? "来源文件 " : "Task file ") + context.file + "  " + item.line + (item.nth ? "  --nth " + item.nth : ""),
+    context?.parents.length && (zh ? "所属层级 " : "Task path ") + [...context.parents.map(it => it.title), item.title].join(" / "),
+    context?.parents.map(node => {
+      const it = node.owner ?? node;
+      return [zh ? "上级背景（仅供参考）" : "Parent context (reference only)", node.title, it.agent && "agent:" + it.agent,
+        it.status && status(it), it.detail,
+        it.prompt.split("\n").filter(line => !threadEntry(line)).join("\n")].filter(Boolean).join(" · ");
+    }).join(separator),
+    item.detail && (zh ? "详情 " : "Details ") + item.detail,
+    item.status && (zh ? "当前进展 " : "Current progress ") + status(item),
+    instructions && (zh ? "执行要求 " : "Instructions ") + instructions,
+    history && (zh ? "历史记录（保留已有决定与约束） " : "History (preserve existing decisions and constraints) ") + history,
+    context?.dependencies.length && (zh ? "前置依赖 " : "Prerequisites ") + context.dependencies.map(it => {
+      const state = !it.title ? (zh ? "未找到" : "missing") : it.done ? (zh ? "已完成" : "done") : (zh ? "未完成" : "open");
+      return ["id:" + it.id, it.title, state, it.agent, it.title && status(it)].filter(Boolean).join(" · ");
+    }).join(separator),
+    context?.children.length && (zh ? "下级事项（仅限本项目，保留负责人、审批和暂停约束）" : "Child tasks (same project only, preserve owners, approvals and holds) ") +
+      context.children.map(it => [it.line.trim(), status(it)].filter(Boolean).join(" · ")).join(separator),
+  ].filter(Boolean).join(separator).replace(/\s*\n\s*/g, " ");
   const childDispatch = childDispatchCommand && childSpace
     ? lang === "zh"
       ? `需要拆分任务时，可以在项目文件中先写好缩进的子事项，再用 ${childDispatchCommand} "<子事项整行>" --space ${childSpace} --agent "<key>" 继续派发。新会话会挂在当前会话下面，并把结果先汇报给你。`
