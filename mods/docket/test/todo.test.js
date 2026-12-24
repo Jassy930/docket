@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { selectItem, checkAction } from "../bin/item.js";
-import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, addChild, moveItem, treeContext, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent, acceptMany, acceptSnapshot } from "../todo.js";
+import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, addChild, moveItem, treeContext, treeShape, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent, acceptMany, acceptSnapshot } from "../todo.js";
 
 const doc = "# 待办\n- [ ] 甲 @2030-11-26\n\n  - [x] 乙\n备注\n";
 
@@ -90,6 +90,14 @@ test("事项树调整缩进和同级顺序时保留整块详情、prompt、标�
   expect(moveItem(text, "- [ ] 兄", 0, "in")).toContain("  - [ ] 兄\n    - [ ] 兄的子\n      > 子指令");
   expect(moveItem(text, "  - [ ] 子 agent:worker #介入", 0, "in")).toBe(text); // 没有前一个同级项
   expect(moveItem(text, "- [ ] 父 id:p", 0, "out")).toBe(text);
+});
+
+test("事项树把缩进事项转换成可渲染的父子分叉", () => {
+  const items = parse("- [ ] A\n  - [ ] A1\n    - [ ] A1a\n  - [ ] A2\n- [ ] B");
+  const shape = treeShape(items);
+  expect(shape.roots).toEqual([0, 4]);
+  expect(shape.children.get(0)).toEqual([1, 3]);
+  expect(shape.children.get(1)).toEqual([2]);
 });
 
 test("@日期：取出 due，标题里去掉；邮箱之类不算", () => {

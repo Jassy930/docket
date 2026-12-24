@@ -531,3 +531,16 @@ export function moveItem(text, line, nth, direction) {
   }
   return lines.join("\n");
 }
+
+export function treeShape(items) {
+  const children = new Map(items.map((_item, i) => [i, []]));
+  const roots = [];
+  const stack = [];
+  items.forEach((item, i) => {
+    while (stack.length && items[stack.at(-1)].indent >= item.indent) stack.pop();
+    if (stack.length) children.get(stack.at(-1)).push(i);
+    else roots.push(i);
+    stack.push(i);
+  });
+  return { roots, children };
+}
