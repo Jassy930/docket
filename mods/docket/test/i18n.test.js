@@ -13,6 +13,26 @@ test.each(["zh", "en"])("%s 派发正文只向直接上级汇报，由接收者�
   expect(text).not.toContain("\n");
 });
 
+test.each(["zh", "en"])("%s 新建与续推均先检查子事项，按负责人继续分层派发", lang => {
+  const item = parse("- [ ] Parent")[0];
+  for (const to of [null, "owner"]) {
+    const text = dispatchTask(lang, item, to, "bun report.js parent", null, null, null, "bun dispatch.js", "demo");
+    for (const word of lang === "zh"
+      ? ["先重读项目文件", "已有子事项及其负责会话", "保留原负责人", "会话 working 时只跟进", "不重复派发", "小范围工作可自行完成", "完整任务先写成缩进子事项", "范围、执行要求与验收条件", "未绑定、依赖满足且获准推进", "审批、暂停和用户验收", "各层负责会话", "--nth N"]
+      : ["reread the project file", "existing child tasks and their sessions", "preserve its owner", "While its session is working, only follow up", "without dispatching it again", "do small scoped work yourself", "independently deliverable task as an indented child", "scope, instructions and acceptance criteria", "unassigned child whose dependencies and approvals allow it", "approvals, holds and user acceptance", "Owners at every level", "--nth N"])
+      expect(text).toContain(word);
+    expect(text).toContain('bun dispatch.js "' + (lang === "zh" ? "<子事项整行原文>" : "<exact child item line>") + '" --space demo --to "');
+    expect(text).toContain(' --space demo --agent "<key>"');
+    expect(text).not.toContain("\n");
+  }
+  for (const [command, space] of [[null, "demo"], ["bun dispatch.js", null]]) {
+    const text = dispatchTask(lang, item, null, null, null, null, null, command, space);
+    expect(text).toContain(lang === "zh" ? "不要启动其他 agent" : "Do not start other agents.");
+    expect(text).not.toContain("--agent");
+    expect(text).not.toContain("--to");
+  }
+});
+
 test("双语附图保留说明中的分隔符，按缩进归属，不占用 prompt 或对话", () => {
   const a = { date: "2030-02-03", source: "worker", caption: "A · B", path: "album/first proof.png" };
   const zh = "附图（2030-02-03，worker）：A · B · album/first proof.png";

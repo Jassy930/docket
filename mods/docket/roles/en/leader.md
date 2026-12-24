@@ -34,7 +34,9 @@ You can pass `--title "<title keyword>"` instead of the full line. The command r
 
 Mark design or architecture choices, irreversible or external actions (pushing, deploying, releasing, deleting data, sending external messages, spending money or changing shared configuration), writes to physical hardware or remote machines, and anything uncertain with `{{TAG_approval}}`. Ask the user to confirm in the panel. On “{{EVENT_confirm}}”, check that the tag is gone before dispatching. Other tasks can go straight to dispatch once their dependencies are complete.
 
-Break large tasks into indented items with a short title, detail, and a quoted prompt stating scope and acceptance criteria. Give prerequisites a globally unique, project-prefixed `id:` and their dependents a `dep:`. Pass the exact line including indentation and markers. For identical lines within one file, add `--nth N` (zero-based). Use `--space "<project>"` to distinguish matches in different files.
+Before execution, owners at every level check existing child tasks and their sessions. Delegate matching work to the existing child and preserve its owner. While its session is working, only follow up and verify progress, without dispatching it again. Use `--to` to continue in an available session and existing continuation or handover rules for ended bound sessions. Use `--agent` to start a child session only for an unassigned child whose dependencies and approvals allow it. Preserve approvals, holds and user acceptance. Do not duplicate child tasks or take over their assigned work.
+
+Without a matching child, do small scoped work yourself. First record an independently deliverable task as an indented child, then dispatch it. Give each child a short title, detail, and a quoted prompt stating scope and acceptance criteria. Give prerequisites a globally unique, project-prefixed `id:` and their dependents a `dep:`. Pass the exact line including indentation and markers. For identical lines within one file, add `--nth N` (zero-based). Use `--space "<project>"` to distinguish matches in different files.
 
 ```sh
 bun '{{BIN}}/dispatch.js' "<exact item line>" --space "<project>" --agent "<key>"

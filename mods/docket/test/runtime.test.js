@@ -584,6 +584,13 @@ test("setup renders both vocabularies and reports missing, outdated and matching
     expect(first[1]).toContain(join(bin, "dispatch.js"));
     for (const guide of [first[0], first[1], first[3]])
       expect(guide).toContain(lang === "zh" ? "不自动转发" : "automatically");
+    for (const guide of [first[0], first[1]]) {
+      expect(guide).toContain(lang === "zh" ? "执行前先检查已有子事项和负责会话" : "owners at every level check existing child tasks and their sessions");
+      expect(guide).toContain(lang === "zh" ? "小范围工作可自行完成" : "do small scoped work yourself");
+      expect(guide).toContain("--to");
+      expect(guide).toContain("--agent");
+      expect(guide).toContain(lang === "zh" ? "审批、暂停和用户验收" : "approvals, holds and user acceptance");
+    }
     expect(first[3]).toContain("library");
     expect(status().skill).toEqual({ modVersion: manifest.version, renderedVersion: manifest.version, matches: true });
     expect(cli("setup", "render-skill").code).toBe(0);

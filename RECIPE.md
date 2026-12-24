@@ -32,6 +32,8 @@ Click a task to inspect its history, session and children. Link an existing sess
 
 Click **Create coordinator task** on a display group to append a separate top-level task in its source file. Link or dispatch that task to manage the group. Existing tasks retain their assignments and archive independently. The coordinator ID includes the file, configured target and section path. Renaming a section in the configuration changes that ID.
 
+Owners at every level check existing children before executing. Matching work stays with its child and owner. A working session receives no duplicate dispatch. Available owners can receive continuations. Small scoped work can stay with the owner. An independently deliverable task first becomes an indented child with scope and acceptance criteria, then receives a child session. Dependencies, approvals, holds and user acceptance still apply.
+
 `overviewGroups` maps a filename to a display title or to a title with nested sections. The first matching rule takes the complete top-level branch. Match IDs exactly or by a trailing `*`, and use exact titles for tasks without IDs. An optional `under` places the section beneath a unique task ID in a visible ungrouped file. If that target is missing or ambiguous, the section stays under its own file. Unmatched tasks stay at the file root. The file root accepts new tasks. Sections can fold and preserve the original archive boundaries. Reload the mod after changing this configuration.
 
 ```json
