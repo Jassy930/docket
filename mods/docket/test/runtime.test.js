@@ -1402,14 +1402,17 @@ test("事项刷新按文件复用解析结果，原文变化和删除都立即�
   expect(panel.parsed.has("b.md")).toBe(false);
 });
 
-test("全局浮窗固定脑图、不消费底层 tab 跳转，编辑同名项仍回写原文件", async () => {
+test("全局总览在当前 space 独立开页并复用，不消费进展跳转，编辑同名项仍回写原文件", async () => {
   const request = { tab: "board", space: "s", key: "id:office" }, opened = [];
+  const tabs = [{ id: "board", name: "项目进展" }, { id: "terminal", name: "全局总览" }];
   const { panel, render, pointer, fire, submit, labels, restore } = await mapPanel("- [ ] 未归属\n", {
-    props: () => ({ view: "overview", overlay: "global-window" }),
+    props: () => ({ view: "overview" }),
     focused: () => ({ space: "s", tab: "board" }),
     shared: () => request,
     setShared() { throw Error("global consumed a tab jump"); },
-    openOverlay: spec => opened.push(spec),
+    spaces: () => [{ id: "s", tabs }, { id: "z", tabs: [{ id: "other", name: "全局总览" }] }],
+    panes: () => ["board", "global", "other"].map(tab => ({ mod: "docket", tab })),
+    run: (command, args) => opened.push([command, args]),
   });
   try {
     panel.config.overviewFiles = ["robot.md", "office.md"];
@@ -1447,21 +1450,25 @@ test("全局浮窗固定脑图、不消费底层 tab 跳转，编辑同名项仍
     panel.treeInput.set_value("新增未归属"); submit(); render();
     expect(written.at(-1)).toBe("_inbox.md");
     expect(panel.files.get("_inbox.md")).toBe("- [ ] 未归属\n- [ ] 新增未归属\n");
-    panel.openOverview(); panel.openOverview();
-    expect(opened).toHaveLength(2);
-    expect(opened[0]).toEqual(opened[1]);
-    expect(opened[0]).toMatchObject({ mod: "docket", props: { view: "overview" }, kind: "window", key: "docket.overview", keep: true });
+    panel.openOverview();
+    expect(opened[0]).toEqual(["tab.new", { mod: "docket", props: { view: "overview" }, name: "全局总览" }]);
+    tabs.push({ id: "global", name: "Global overview" });
+    panel.openOverview();
+    expect(opened[1]).toEqual(["tab.select", { id: "global" }]);
+    tabs.pop();
+    panel.openOverview();
+    expect(opened[2]).toEqual(opened[0]);
   } finally { restore(); }
 });
 
-test("全局窗口持续监听，快速新增弹窗保持单次加载，两者均不负责归档", async () => {
+test("全局标签页持续监听，快速新增弹窗保持单次加载，两者均不负责归档", async () => {
   const oldStorage = globalThis.localStorage;
   globalThis.localStorage = { getItem: () => null };
   try {
     for (const view of ["overview", undefined]) {
       let timers = 0;
       const { el, ui } = fakeElements();
-      const panel = await testPanel({ ...fakeHost, appHome: () => "/app", props: () => ({ overlay: "window", view }) }, ui);
+      const panel = await testPanel({ ...fakeHost, appHome: () => "/app", props: () => view ? { view } : { overlay: "dialog" } }, ui);
       panel.init({}, { focus_handle: () => el, spawn() {}, timer: { every() { timers++; } } });
       expect(panel.quick).toBe(!view);
       expect(panel.isPanel).toBe(false);
@@ -1483,7 +1490,7 @@ test("全局总览配置保留展示文件和分组，不改变项目执行设�
   expect(config.policy.defaultAgent).toBe("codex");
 });
 
-test("全局浮窗收到目录变化会重读原文件，快速新增只读一次", async () => {
+test("全局标签页收到目录变化会重读原文件，快速新增只读一次", async () => {
   for (const quick of [false, true]) {
     let panel, reads = 0, watches = 0;
     let text = "- [ ] 原事项\n";
@@ -1499,7 +1506,7 @@ test("全局浮窗收到目录变化会重读原文件，快速新增只读一�
     panel.config = { todoDir: "/todo" };
     panel.readConfig = () => ({ files: ["demo.md"] });
     panel.quick = quick;
-    panel.overlay = "window";
+    panel.overlay = quick ? "dialog" : null;
     panel.isPanel = false;
     panel.archiveAndCleanup = () => { throw Error("overlay archived tasks"); };
     await panel.loadAndWatch({ notify() {}, sleep: () => new Promise(() => {}) }, ["demo.md"]);

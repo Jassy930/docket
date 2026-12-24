@@ -178,7 +178,7 @@ Report the installed mod path, config and cache, actual task and archive locatio
    BACKUP=$(mktemp "$APP/layout-backup.XXXXXX") && cp -p "$FILE" "$BACKUP"
    ```
 
-2. In the layout file's top-level `children` array, remove the entire sidebar block whose `content.mod` exactly matches the installed folder name (including any rename). Preserve its siblings and other layout settings. Save the layout. For the active layout, wait for Herdr to reload and the sidebar to disappear. Close its Progress tabs, task map tabs, quick-add dialog and global overview window as well.
+2. In the layout file's top-level `children` array, remove the entire sidebar block whose `content.mod` exactly matches the installed folder name (including any rename). Preserve its siblings and other layout settings. Save the layout. For the active layout, wait for Herdr to reload and the sidebar to disappear. Close its Progress tabs, task map tabs, quick-add dialog and global overview tab as well.
 3. Remove the recorded mod directory. For each installed skill link, confirm the target with `readlink`, then `unlink` it. Back up wanted tasks and archives before deleting the data home. External task files and archives stay at their chosen locations.
 4. Run `herdr-app status` again after the reload and confirm the JSON contains `"errors": []`. If it reports `mod … does not exist`, check the active and recorded layouts for any remaining reference to the installed name. Report any remaining errors and the layout backup path.
 

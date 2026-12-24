@@ -1,10 +1,10 @@
 // 事项面板：读写各项目的事项文件，外部修改自动刷新；截止日期、过滤、Dock 角标、到期提醒、关联 space；
-// 侧栏负责提醒和归档。快速新增只加载一次，全局脑图窗口持续监听原文件。
+// 侧栏负责提醒和归档。快速新增只加载一次，全局脑图标签页持续监听原文件。
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
-  props, shared, setShared, openOverlay, closeOverlay, nextCommand, focused, spaces, panes, agents, run, exec, hc,
+  props, shared, setShared, closeOverlay, nextCommand, focused, spaces, panes, agents, run, exec, hc,
 } from "herdr";
 import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, acceptFiles, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
@@ -19,6 +19,11 @@ const RESCAN_MS = 60_000; // 目录监听失效时的兜底重读间隔，也是
 const STATUS = { working: "working", blocked: "blocked", done: "finished", idle: "idle", error: "error" };
 
 const currentSpace = () => spaces().find((s) => s.id === focused()?.space) ?? null;
+function findTab(space, label) {
+  const names = [ui.zh[label], ui.en[label], ui.zh[label] + " / " + ui.en[label]];
+  const allPanes = panes();
+  return space?.tabs.find(t => names.includes(t.name) && allPanes.some(p => p.tab === t.id && p.mod === MOD_NAME));
+}
 // 需要用户看一眼的事项：主会话打了状态标签的未完成事项。
 const lineKey = (it) => `${it.file}|${it.nth}|${it.line}`;
 const needsYou = (it) => !it.done && it.flags.length > 0;
@@ -566,17 +571,17 @@ export default class Todo extends View {
   }
 
   openProjects(key) {
-    const names = [ui.zh.projects, ui.en.projects, `${ui.zh.projects} / ${ui.en.projects}`];
     const space = currentSpace();
-    const allPanes = panes();
-    const tab = space?.tabs.find(t => names.includes(t.name) && allPanes.some(p => p.tab === t.id && p.mod === MOD_NAME));
+    const tab = findTab(space, "projects");
     if (key || tab) setShared("docket.projectJump", { key: key ?? null, tab: tab?.id ?? null, space: space?.id ?? null });
     if (tab) run("tab.select", { id: tab.id });
     else run("tab.new", { mod: MOD_NAME, props: { view: "projects", ...(key && { jump: key }) }, name: this.ui.projects });
   }
 
   openOverview() {
-    openOverlay({ mod: MOD_NAME, props: { view: "overview" }, kind: "window", key: MOD_NAME + ".overview", keep: true, width: 1150, height: 760 });
+    const tab = findTab(currentSpace(), "mapOverview");
+    if (tab) run("tab.select", { id: tab.id });
+    else run("tab.new", { mod: MOD_NAME, props: { view: "overview" }, name: this.ui.mapOverview });
   }
 
   // files：当前视图里显示着“全部通过”的项目文件，默认按侧栏算（只有“项目”页签显示）；进展页传自己的。

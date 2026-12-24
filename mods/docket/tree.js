@@ -1,7 +1,7 @@
 // 画布只保存视口和折叠状态。真实项目与 Agent 共用 Markdown，练习图只留在当前标签页。
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
-import { agents, closeOverlay } from "herdr";
+import { agents } from "herdr";
 import { localTag, tags } from "./i18n.js";
 import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState,
   renameItem, setAgent, subProgress, toggle, treeContext, unmetDeps, ymd } from "./todo.js";
@@ -188,8 +188,7 @@ function header(v, m, t) {
       .child(m.file ? u.treeCount(m.items.filter(i => !i.virtual).length, m.items.filter(i => !i.virtual && i.done).length) : u.mapTemporary))
     .when(m.w > 760, e => e.child(button(t, "collapse", u.mapFold, cx => fold(cx, true)))
       .child(button(t, "expand", u.mapExpand, cx => fold(cx, false))))
-    .child(button(t, "new", "＋ " + u.treeAddTop, cx => startInput(v, m, cx, -1), true))
-    .when(v.overview && v.overlay, el => el.child(button(t, "close", "×", () => closeOverlay(v.overlay)).tooltip(u.mapClose)));
+    .child(button(t, "new", "＋ " + u.treeAddTop, cx => startInput(v, m, cx, -1), true));
 }
 
 function picker(v, m, t) {
