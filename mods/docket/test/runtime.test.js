@@ -1081,12 +1081,15 @@ test("侧栏一次渲染只解析一次事项，确认态仍按“项目”页�
 async function mapPanel(text, host = {}) {
   const handlers = new Map();
   const colors = new Set(), labels = new Set();
+  const motions = [];
   function make() {
     const events = {};
     const el = new Proxy({}, { get: (_, k) => (...args) => {
       if (k === "id") handlers.set(args[0], events);
       if (k === "bg" || k === "border_color" || k === "text_color") colors.add(args[0]);
       if (k === "child" && typeof args[0] === "string") labels.add(args[0]);
+      if (k === "size") events.size = args[0];
+      if (k === "frames" || k === "loop") motions.push({ method: k, args, size: events.size });
       if (k === "when" && args[0]) args[1](el);
       if (String(k).startsWith("on_")) events[k] = args.at(-1);
       return el;
@@ -1114,7 +1117,7 @@ async function mapPanel(text, host = {}) {
   panel.overview = host.props?.()?.view === "overview";
   if (panel.tree && !panel.overview) openMap(panel, text ? "_inbox.md" : null);
   const cx = { notify() {}, stop_propagation() {}, spawn: fn => { panel.writing = fn(cx); } };
-  const render = () => { handlers.clear(); colors.clear(); labels.clear(); panel.render(cx); };
+  const render = () => { handlers.clear(); colors.clear(); labels.clear(); motions.length = 0; panel.render(cx); };
   const click = id => { handlers.get(id).on_click({}, cx); render(); };
   const fire = (id, event = "on_click", e = {}) => handlers.get("map-" + id)[event](e, cx);
   const pointer = (i, event, count = 1) => {
@@ -1125,7 +1128,7 @@ async function mapPanel(text, host = {}) {
     fire("canvas", event, { local_position: { x: x * 1.25, y: y * 1.25 }, click_count: count, pressed_button: "left" });
   };
   render();
-  return { panel, colors, labels, render, click, fire, pointer, handlers, submit: () => addTreeTask(panel, cx),
+  return { panel, colors, labels, motions, render, click, fire, pointer, handlers, submit: () => addTreeTask(panel, cx),
     restore: () => { if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; } };
 }
 
@@ -1894,6 +1897,62 @@ test("脑图节点直接显示会话实时状态，无会话、done 和 ended �
     live = []; render();
     expect(labels.has(panel.ui.sessionStatus(panel.ui.ended))).toBe(true);
     expect(panel.files.get("_inbox.md")).toBe(before);
+  } finally { restore(); }
+});
+
+test("会话动效贯穿脑图、列表、详情和侧栏，状态停止后撤掉动画且保留跳转", async () => {
+  let live = [{ address: "worker", status: "working", app: "codex" }];
+  const calls = [];
+  const { panel, motions, render, pointer, handlers, click, labels, restore } = await mapPanel("- [ ] 执行 agent:worker\n- [ ] 待分配\n", {
+    agents: () => live, run: (...args) => calls.push(args),
+  });
+  const before = panel.files.get("_inbox.md");
+  panel.refreshAges = () => {};
+  const spinning = () => motions.filter(m => m.method === "frames" && m.args[1] === 160);
+  const breathing = () => motions.filter(m => m.method === "loop");
+  try {
+    expect(spinning()).toHaveLength(1);
+    expect(spinning()[0].args[0]).toEqual(["◐", "◓", "◑", "◒"]);
+    pointer(0, "on_mouse_down"); pointer(0, "on_window_mouse_up"); render();
+    expect(spinning()).toHaveLength(2);
+    live = [{ ...live[0], status: "idle" }]; render();
+    expect(spinning()).toHaveLength(0);
+    expect(breathing()).toHaveLength(2);
+    expect(breathing()[0].args).toEqual(["opacity", { from: 0.45, to: 0.9, period: 2600 }]);
+    for (const status of ["done", "blocked", "error"]) {
+      live = [{ ...live[0], status }]; render();
+      expect(spinning()).toHaveLength(0);
+      expect(breathing()).toHaveLength(0);
+    }
+    live = [{ ...live[0], status: "working" }];
+    panel.tree = false; render();
+    expect(spinning()).toHaveLength(2);
+    panel.board = false; panel.isPanel = true; panel.filter = "project"; panel.expandedProjects = new Set(); render();
+    expect(spinning()).toHaveLength(1);
+    click("ag-0");
+    expect(calls).toEqual([["agent.focus", { terminal: "worker" }]]);
+    live = [{ ...live[0], status: "idle" }]; render();
+    expect(breathing()).toHaveLength(1);
+    live = []; render();
+    expect(motions).toHaveLength(0);
+    expect(handlers.get("ag-0").on_click).toBeUndefined();
+    expect(labels.has(panel.ui.mapUnlinked)).toBe(true);
+    expect(panel.files.get("_inbox.md")).toBe(before);
+  } finally { restore(); }
+});
+
+test("事项勾选不遮盖会话动效，缩放只调整尺寸，未关联不播放动画", async () => {
+  const { panel, motions, render, restore } = await mapPanel("- [x] 已完成 agent:worker\n- [ ] 未关联\n", {
+    agents: () => [{ address: "worker", status: "working" }],
+  });
+  try {
+    expect(motions.filter(m => m.method === "frames" && m.args[1] === 160)).toHaveLength(1);
+    panel.treeMap.camera.z = 0.5; render();
+    const indicators = motions.filter(m => m.method === "frames" && m.args[1] === 160);
+    expect(indicators).toHaveLength(1);
+    expect(indicators[0].size).toBe(6);
+    panel.files = new Map([["_inbox.md", "- [ ] 未关联\n"]]); render();
+    expect(motions).toHaveLength(0);
   } finally { restore(); }
 });
 

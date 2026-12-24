@@ -440,7 +440,8 @@ export default class Todo extends View {
           this.bulk = armed ? { file: it.file, snapshot: acceptSnapshot(all.filter((x) => x.file === it.file)) } : null;
           return v_flex().id(`check-groups-${armed}`).children(this.groups(t, itemViews(all, this.today).project, all, { spaces: spaces(), agents: new Map() }));
         };
-        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), renderTree(this, t), this.renderQuick(t)]);
+        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), renderTree(this, t), this.renderQuick(t),
+          h_flex().children(["working", "idle"].map(status => this.sessionIndicator(t, { status })))]);
       }));
     }
     if (this.loadError) return div().p(16).text_color(t.blocked).child(this.ui.loadError(this.loadError));
@@ -727,14 +728,25 @@ export default class Todo extends View {
     return div().id(id).px(6).rounded(4).text_size(11).bg(t.raised).text_color(color).child(text);
   }
 
+  sessionIndicator(t, ag, scale = 1) {
+    const state = ag?.status;
+    const icon = !ag ? "○" : state === "working" ? "◐" : state === "done" ? "✓" : ["blocked", "error"].includes(state) ? "!" : "●";
+    return div().size(12 * scale).flex_none().flex().items_center().justify_center().text_size(12 * scale)
+      .text_color(t[ag ? SESSION_COLOR[state] ?? "muted" : "dim"])
+      .when(state === "working", el => el.frames(["◐", "◓", "◑", "◒"], 160))
+      .when(state === "idle", el => el.loop("opacity", { from: 0.45, to: 0.9, period: 2600 }))
+      .child(icon);
+  }
+
   sessionBadge(t, it, ag, scale = 1) {
     const word = !it.agent ? this.ui.mapUnlinked : ag ? this.ui[STATUS[ag.status]] ?? ag.status : this.ui.ended;
     const age = ag && this.age(it.agent, ag.since);
     const stale = ag && !it.done && !["working", "blocked", "error"].includes(ag.status) && age.min >= 120;
-    return div().flex_shrink_0().truncate().text_size(11.5 * scale)
+    return h_flex().flex_shrink_0().min_w(0).gap(4 * scale).items_center().text_size(11.5 * scale)
       .text_color(t[stale ? "working" : ag ? SESSION_COLOR[ag.status] ?? "muted" : "dim"])
       .tooltip([it.agent, ag?.app, ag?.status, ag?.tab_name || ag?.title, age?.text].filter(Boolean).join(" · "))
-      .child(it.agent ? this.ui.sessionStatus(word) + (age?.text ? " · " + age.text : "") : word);
+      .when(Boolean(it.agent), el => el.child(this.sessionIndicator(t, ag, scale)))
+      .child(div().truncate().child(it.agent ? this.ui.sessionStatus(word) + (age?.text ? " · " + age.text : "") : word));
   }
 
   sessionCard(t, it, f) {
@@ -743,8 +755,9 @@ export default class Todo extends View {
     return v_flex().id("session-" + it.agent).p(10).gap(6).rounded(8).border_1().border_color(t.border).bg(t.background)
       .child(h_flex().gap(6).items_center()
         .child(div().flex_1().text_size(12).font_semibold().text_color(t.dim).child(this.ui.mapSessionState))
-        .child(div().text_size(12).text_color(t[a ? SESSION_COLOR[a.status] ?? "muted" : "dim"])
-          .child(a ? this.ui[STATUS[a.status]] ?? a.status : this.ui.ended)))
+        .child(h_flex().gap(4).items_center().text_size(12).text_color(t[a ? SESSION_COLOR[a.status] ?? "muted" : "dim"])
+          .child(this.sessionIndicator(t, a))
+          .child(div().child(a ? this.ui[STATUS[a.status]] ?? a.status : this.ui.ended))))
       .child(div().text_color(t.foreground).child([it.agent, a?.app, a?.tab_name || a?.title].filter(Boolean).join(" · ")))
       .when(Boolean(age?.text), el => el.child(div().text_size(11.5).text_color(t.dim).child(this.ui.mapStateAge(age.text))))
       .when(Boolean(a), el => el.child(div().id("session-open-" + it.agent).cursor_pointer().text_color(t.accent)
@@ -859,7 +872,9 @@ export default class Todo extends View {
       .when(withSession && !it.agent, el => el.child(this.sessionBadge(t, it, null)))
       .when(withSession && Boolean(it.agent), (el) => el.child(
         // 点击跳到那个 agent；已结束的灰显。
-        this.chip(t, `ag-${i}`, `● ${it.agent}${f.ag?.app ? ` ${f.ag.app}` : ""} ${this.ui.sessionStatus(f.ag ? this.ui[STATUS[f.ag.status]] ?? f.ag.status : this.ui.ended)}${f.agAge.text ? ` · ${f.agAge.text}` : ""}`,
+        this.chip(t, `ag-${i}`, h_flex().gap(4).items_center()
+          .child(this.sessionIndicator(t, f.ag))
+          .child(div().child(`${it.agent}${f.ag?.app ? ` ${f.ag.app}` : ""} ${this.ui.sessionStatus(f.ag ? this.ui[STATUS[f.ag.status]] ?? f.ag.status : this.ui.ended)}${f.agAge.text ? ` · ${f.agAge.text}` : ""}`)),
           // 没在工作、也没卡住，停了超过 2 小时：标黄提醒停滞。
           !f.ag ? t.dim : f.stale ? t.working : t[SESSION_COLOR[f.ag.status]] ?? t.muted)
           .when(Boolean(f.ag), (el) => el.cursor_pointer().hover((s) => s.bg(t.selected))
