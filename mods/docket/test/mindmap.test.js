@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { canDrop, hitNode, initialFolds, layoutMap, zoomAt } from "../mindmap.js";
-import { intactBranches, moveBranch, parse, renameItem } from "../todo.js";
+import { intactBranches, moveBranch, parse, renameItem, treeShape } from "../todo.js";
+import { overviewItems, projectOutline } from "../map-source.js";
 
 test("项目在左，每一级向右展开并继承分支颜色，折叠后不留下子项落点", () => {
   const list = parse("- [ ] A\n  - [ ] A1\n  - [ ] A2\n- [ ] B\n  - [ ] B1");
@@ -25,6 +26,32 @@ test("所有主干共享右侧的行数，单子项不额外占行", () => {
   const folded = initialFolds(list);
   expect([...folded]).toEqual([18, 21]);
   expect(layoutMap("Demo", list, folded).nodes.at(-1).label).toBe("C");
+});
+
+test("隐藏已完成按原索引保留未完成后代，折叠只影响可见父项，空分类消失", () => {
+  const text = "- [x] 已完成父项\n  - [ ] 继续\n    - [x] 旧步骤\n      - [ ] 复核\n- [ ] 独立\n- [x] 结束\n";
+  const items = parse(text), before = JSON.stringify(items);
+  const { roots, children } = treeShape(items, true);
+  expect(roots).toEqual([1, 4]);
+  expect(children.get(1)).toEqual([3]);
+  const { nodes } = layoutMap("Demo", items, new Set([0, 2]), true);
+  expect(nodes.map(n => n.i)).toEqual([-1, 1, 3, 4]);
+  expect(nodes.find(n => n.i === 3).parent).toBe(1);
+  expect(nodes.find(n => n.i === 1).count).toBe(1);
+  expect(nodes.find(n => n.i === 1).height).toBe(48);
+  expect(layoutMap("Demo", items, new Set([1]), true).nodes.map(n => n.i)).toEqual([-1, 1, 4]);
+  expect(layoutMap("Demo", items, new Set(), false).nodes).toHaveLength(items.length + 1);
+  expect(JSON.stringify(items)).toBe(before);
+  const groups = { "office.md": { title: "办公", sections: [{ path: ["旧分组"], titles: ["结束"] }] } };
+  const grouped = overviewItems(new Map([["office.md", text]]), groups);
+  const visible = layoutMap("Demo", grouped, new Set(), true).nodes;
+  expect(visible.some(n => n.label === "旧分组")).toBe(false);
+  expect(visible.filter(n => n.i >= 0 && !grouped[n.i].virtual).map(n => n.label)).toEqual(["继续", "复核", "独立"]);
+  for (const config of [{}, groups]) {
+    const outline = projectOutline("office.md", text, config, parse(text).filter(it => !it.done), true);
+    expect(outline.filter(it => !it.virtual).map(it => [it.title, it.indent])).toEqual([["继续", 0], ["复核", 2], ["独立", 0]]);
+  }
+  expect(layoutMap("Done", parse("- [x] 完成\n  - [x] 子项"), new Set(), true).nodes.map(n => n.i)).toEqual([-1]);
 });
 
 test("大项目默认收起部分分支，展开后可见每个事项，缩放不改变指针下的图坐标", () => {

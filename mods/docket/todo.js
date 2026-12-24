@@ -533,7 +533,7 @@ export function moveItem(text, line, nth, direction) {
   return lines.join("\n");
 }
 
-export function treeShape(items) {
+export function treeShape(items, hideDone = false) {
   const children = new Map(items.map((_item, i) => [i, []]));
   const roots = [];
   const stack = [];
@@ -543,7 +543,14 @@ export function treeShape(items) {
     else roots.push(i);
     stack.push(i);
   });
-  return { roots, children };
+  if (!hideDone) return { roots, children };
+  const visible = indices => indices.flatMap(i => {
+    const kids = visible(children.get(i));
+    children.set(i, kids);
+    if (items[i].done) return kids;
+    return items[i].virtual && !kids.length ? [] : [i];
+  });
+  return { roots: visible(roots), children };
 }
 
 // 用同一份原文定位两个块。目标在源块后面时，删除源块会改变它的行号。

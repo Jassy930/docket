@@ -31,15 +31,15 @@ export function initialFolds(items) {
   return folded;
 }
 
-export function layoutMap(title, items, folded) {
-  const { roots, children } = treeShape(items);
+export function layoutMap(title, items, folded, hideDone = false) {
+  const { roots, children } = treeShape(items, hideDone);
   function branch(i, color, depth) {
     const kids = children.get(i);
     const size = depth === 1 ? 15 : 14;
     const label = items[i].title || "…";
     return { id: String(i), i, color, label, size, count: kids.length,
-      width: Math.min(236, textWidth(label, size) + 30) + (kids.length ? 26 : 0),
-      height: 32, children: folded.has(i) ? [] : kids.map(k => branch(k, color, depth + 1)) };
+      width: Math.max(168, Math.min(236, textWidth(label, size) + 30) + (kids.length ? 26 : 0)),
+      height: 48, children: folded.has(i) ? [] : kids.map(k => branch(k, color, depth + 1)) };
   }
   const tree = mindmap({
     id: "root", i: -1, label: title, size: 17, width: Math.max(112, Math.min(246, textWidth(title, 17) + 44)),

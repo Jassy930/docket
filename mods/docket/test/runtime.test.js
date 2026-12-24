@@ -1046,13 +1046,13 @@ async function renderablePanel() {
   return { ids, panel };
 }
 
-test("进展页左表列出已完成父项下仍在等验收的子项，和“全部通过”的范围一致", async () => {
+test("进展页左表保留已完成父项下的未完成子项，并显示全部验收入口", async () => {
   const { ids, panel } = await renderablePanel();
   panel.board = true;
   panel.files = new Map([["demo.md", "- [x] 发布 done:2030-01-01\n  - [ ] 回归 #待验收\n  - [ ] 补文档 #待验收\n  - [ ] 普通子项\n- [ ] 其他\n"]]);
   const { renderProjects } = await import("../projects.js");
   renderProjects(panel, theme);
-  expect(ids.filter((id) => String(id).startsWith("row-"))).toEqual(["row-4", "row-1", "row-2"]);
+  expect(ids.filter((id) => String(id).startsWith("row-"))).toEqual(["row-4", "row-1", "row-2", "row-3"]);
   expect(ids).toContain("acc-all-demo.md");
 });
 
@@ -1798,6 +1798,189 @@ test("已关联会话可跳转，原生状态、名称和持续时间实时更�
     expect(labels.has(panel.ui.ended)).toBe(true);
     expect(handlers.has("session-open-owner")).toBe(false);
     expect(panel.files.get("_inbox.md")).toContain("agent:owner");
+  } finally { restore(); }
+});
+
+test("脑图节点直接显示会话实时状态，无会话、done 和 ended 分别显示", async () => {
+  let live = [{ address: "worker", status: "working", app: "codex" }];
+  const { panel, labels, render, restore } = await mapPanel("- [ ] 执行 agent:worker\n- [ ] 待分配\n", {
+    agents: () => live,
+  });
+  const before = panel.files.get("_inbox.md");
+  try {
+    expect(panel.treeMap.selected).toBe(-1);
+    expect(labels.has(panel.ui.mapUnlinked)).toBe(true);
+    for (const [state, word] of Object.entries({ working: "working", blocked: "blocked", done: "finished", idle: "idle", error: "error" })) {
+      live = [{ ...live[0], status: state }]; render();
+      expect(labels.has(panel.ui.sessionStatus(panel.ui[word]))).toBe(true);
+    }
+    live = []; render();
+    expect(labels.has(panel.ui.sessionStatus(panel.ui.ended))).toBe(true);
+    expect(panel.files.get("_inbox.md")).toBe(before);
+  } finally { restore(); }
+});
+
+test("隐藏已完成在全展开和跨视图仍生效，保留未完成后代及原行定位，done 会话的事项仍显示", async () => {
+  const preferences = new Map();
+  const host = {
+    shared: key => preferences.get(key) ?? null,
+    setShared: (key, value) => preferences.set(key, value),
+    agents: () => [{ address: "worker", status: "done" }],
+  };
+  const text = "- [ ] 主事项 id:root agent:worker\n  - [x] 已完成中间层\n    - [ ] 继续推进 id:open\n  - [x] 旧步骤\n  - [ ] 同名\n  - [ ] 同名\n- [x] 已完成父项\n  - [ ] 普通未完成子项\n";
+  const { panel, labels, handlers, render, pointer, fire, click, submit, restore } = await mapPanel(text, host);
+  try {
+    panel.refreshAges = () => {};
+    panel.edit = (cx, file, apply, done) => {
+      panel.files = new Map(panel.files).set(file, apply(panel.files.get(file)));
+      done?.(cx);
+    };
+    fire("expand"); render();
+    pointer(1, "on_mouse_down"); pointer(1, "on_window_mouse_up"); render();
+    expect(handlers.has("map-inspector")).toBe(true);
+    click("hide-done");
+    expect(preferences.get("docket.hideDone")).toBe(true);
+    expect(panel.treeMap.selected).toBe(-1);
+    expect(handlers.has("map-inspector")).toBe(false);
+    fire("expand"); render();
+    expect(panel.treeMap.layout.nodes.map(n => n.i)).toEqual([-1, 0, 2, 4, 5, 7]);
+    expect(labels.has("已完成父项")).toBe(false);
+    expect(labels.has(panel.ui.sessionStatus(panel.ui.finished))).toBe(true);
+    pointer(0, "on_mouse_down"); pointer(0, "on_window_mouse_up"); render();
+    expect(handlers.has("map-kid-2")).toBe(true);
+    expect(handlers.has("map-kid-1")).toBe(false);
+    pointer(5, "on_mouse_down", 2); render();
+    panel.treeInput.set_value("最后一个"); submit(); render();
+    expect(panel.files.get("_inbox.md")).toBe(text.replace("  - [ ] 同名\n- [x]", "  - [ ] 最后一个\n- [x]"));
+    panel.tree = false; render();
+    expect(handlers.has("row-7")).toBe(true);
+    expect(handlers.has("row-6")).toBe(false);
+    panel.tree = true; render();
+    expect(panel.hideDone).toBe(true);
+    expect(panel.treeMap.items).toHaveLength(8);
+    expect(panel.treeMap.layout.nodes.some(n => n.label === "已完成中间层")).toBe(false);
+    click("hide-done");
+    fire("expand"); render();
+    expect(panel.treeMap.layout.nodes).toHaveLength(9);
+  } finally { restore(); }
+});
+
+test("其他标签切换隐藏开关时取消拖动并保留原草稿，重开视图读取共享开关", async () => {
+  let hidden = false;
+  const host = { shared: key => key === "docket.hideDone" && hidden, setShared: (_key, value) => { hidden = value; } };
+  const { panel, render, pointer, fire, handlers, restore } = await mapPanel("- [x] 旧事项\n- [ ] 当前事项\n", host);
+  try {
+    fire("expand"); render();
+    pointer(1, "on_mouse_down");
+    expect(panel.treeMap.drag).toBeTruthy();
+    hidden = true; render();
+    expect(panel.treeMap.drag).toBeNull();
+    hidden = false; render();
+    pointer(0, "on_mouse_down", 2); render();
+    const draft = panel.treeMap.draft;
+    panel.treeInput.set_value("未保存的改名");
+    hidden = true; render();
+    expect(panel.treeMap.draft).toBe(draft);
+    expect(panel.treeInput.value()).toBe("未保存的改名");
+    fire("cancel"); render();
+    expect(panel.treeMap.selected).toBe(-1);
+    expect(handlers.has("map-inspector")).toBe(false);
+    panel.treeMap = null; render();
+    expect(panel.treeMap.hideDone).toBe(true);
+    expect(panel.treeMap.layout.nodes.some(n => n.label === "旧事项")).toBe(false);
+  } finally { restore(); }
+});
+
+test("隐藏项不能成为排序缩进的隐形落点，隐藏父项下的子项仍按原行改名", async () => {
+  let hidden = false;
+  const text = "- [ ] A\n- [x] B\n- [ ] C\n- [x] 父项\n  - [ ] 后代\n";
+  const { panel, render, pointer, fire, click, handlers, submit, restore } = await mapPanel(text, {
+    shared: key => key === "docket.hideDone" && hidden,
+    setShared: (_key, value) => { hidden = value; },
+  });
+  const select = i => { pointer(i, "on_mouse_down"); pointer(i, "on_window_mouse_up"); render(); };
+  try {
+    panel.edit = (cx, file, apply, saved) => {
+      panel.files = new Map(panel.files).set(file, apply(panel.files.get(file))); saved?.(cx);
+    };
+    fire("expand"); render(); select(2);
+    expect(handlers.has("map-in")).toBe(true);
+    click("hide-done"); select(2);
+    expect(handlers.has("map-in")).toBe(false);
+    expect(handlers.has("map-up")).toBe(false);
+    select(0);
+    expect(handlers.has("map-down")).toBe(false);
+    select(4);
+    expect(handlers.has("map-out")).toBe(false);
+    pointer(4, "on_mouse_down", 2); render();
+    panel.treeInput.set_value("继续后代"); submit(); render();
+    expect(panel.files.get("_inbox.md")).toBe(text.replace("后代", "继续后代"));
+    click("hide-done"); select(2);
+    expect(handlers.has("map-in")).toBe(true);
+  } finally { restore(); }
+});
+
+test("跨项目挂接后的空文件根被过滤时同时关闭详情和会话操作", async () => {
+  let hidden = false;
+  const { panel, render, pointer, fire, click, handlers, restore } = await mapPanel("", {
+    props: () => ({ view: "overview" }),
+    shared: key => key === "docket.hideDone" && hidden,
+    setShared: (_key, value) => { hidden = value; },
+  });
+  try {
+    panel.config.overviewGroups = { "office.md": { title: "办公", sections: [{ path: ["Transfer"], under: "capture", ids: ["transfer-*"] }] } };
+    panel.files = new Map([["robot.md", "- [ ] 数采 id:capture"], ["office.md", "- [ ] 传输 id:transfer-task"]]);
+    panel.treeMap = null; render(); fire("expand"); render();
+    const i = panel.treeMap.items.findIndex(it => it.file === "office.md" && it.virtual === "file");
+    pointer(i, "on_mouse_down"); pointer(i, "on_window_mouse_up"); render();
+    expect(panel.treeMap.items[i].done).toBe(false);
+    expect(handlers.has("map-inspector")).toBe(true);
+    click("hide-done");
+    expect(panel.treeMap.selected).toBe(-1);
+    expect(handlers.has("map-inspector")).toBe(false);
+    expect(handlers.has("map-owner")).toBe(false);
+    expect(panel.treeMap.layout.nodes.some(n => n.i === i)).toBe(false);
+    expect(panel.treeMap.layout.nodes.some(n => n.label === "传输")).toBe(true);
+  } finally { restore(); }
+});
+
+test("项目和侧栏所有筛选都隐藏完成事项，详情子项和依赖不重新带回隐藏项", async () => {
+  let hidden = false;
+  const { panel, render, click, handlers, labels, restore } = await mapPanel("", {
+    props: () => ({ view: "projects" }),
+    shared: key => key === "docket.hideDone" && hidden,
+    setShared: (_key, value) => { hidden = value; },
+  });
+  try {
+    panel.files = new Map([["demo.md", `- [ ] 目标 id:target dep:ready\n  - [x] 已完成孩子 done:${panel.today}\n  - [ ] 未完成孩子\n- [x] 已完成父项 id:ready done:${panel.today}\n  - [ ] 普通未完成后代\n- [x] 完成的依赖者 dep:target done:${panel.today}\n`]]);
+    panel.selected = "id:ready"; render();
+    expect(handlers.has("row-3")).toBe(true);
+    click("hide-done");
+    expect(panel.selected).toBeNull();
+    expect(handlers.has("row-4")).toBe(true);
+    expect(handlers.has("row-3")).toBe(false);
+    click("row-0");
+    expect(handlers.has("kid-1")).toBe(false);
+    expect(handlers.has("kid-2")).toBe(true);
+    expect(handlers.has("up-3")).toBe(false);
+    expect(handlers.has("dn-5")).toBe(false);
+    click("hide-done");
+    expect(handlers.has("row-4")).toBe(true);
+    click("hide-done");
+    panel.board = false; panel.isPanel = true; panel.expandedProjects = new Set(["demo.md"]);
+    for (const filter of ["project", "recent", "pending"]) {
+      panel.filter = filter; render();
+      expect(labels.has("已完成父项")).toBe(false);
+      expect(labels.has("已完成孩子")).toBe(false);
+      expect(labels.has("完成的依赖者")).toBe(false);
+      expect(handlers.has("done-demo.md")).toBe(false);
+    }
+    panel.filter = "project"; render();
+    expect(handlers.has("item-4")).toBe(true);
+    expect(labels.has(panel.ui.mapUnlinked)).toBe(true);
+    click("hide-done");
+    expect(handlers.has("done-demo.md")).toBe(true);
+    expect(labels.has("已完成父项")).toBe(true);
   } finally { restore(); }
 });
 

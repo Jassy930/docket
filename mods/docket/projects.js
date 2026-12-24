@@ -49,17 +49,6 @@ export function segBar(t, counts, w) {
       div().h_full().w(Math.max(2, Math.round((w * counts[s]) / total))).bg(t[STATES[s][1]])));
 }
 
-// 会话停止活动超过两小时后标黄。
-function agentMini(v, t, addr, m) {
-  if (!addr) return null;
-  const ag = m.live.get(addr);
-  const age = v.age(addr);
-  const word = !ag ? v.ui.ended : ag.status === "working" ? v.ui.working : ag.status === "blocked" ? v.ui.blocked : v.ui.stopped;
-  const stale = ag && ag.status !== "working" && ag.status !== "blocked" && age.min >= 120;
-  const color = !ag ? t.dim : stale ? t.working : ag.status === "working" ? t.working : ag.status === "blocked" ? t.blocked : t.muted;
-  return div().flex_shrink_0().text_size(11.5).text_color(color).child(`● ${addr} ${word}${age.text ? ` ${age.text}` : ""}`);
-}
-
 export function renderProjects(v, t, jumpKey = null) {
   const m = model(v.items());
   const groups = new Map();
@@ -79,7 +68,11 @@ export function renderProjects(v, t, jumpKey = null) {
     if (j < 0) j = m.all.findIndex((_it, i) => m.own[i] === "active");
     v.selected = j >= 0 ? keyOf(m.all[j]) : null;
   }
-  const sel = v.selected ? m.all.findIndex((it) => keyOf(it) === v.selected) : -1;
+  let sel = v.selected ? m.all.findIndex((it) => keyOf(it) === v.selected) : -1;
+  if (v.hideDone && m.all[sel]?.done) {
+    v.selected = v.picking = null;
+    sel = -1;
+  }
   const keys = [...groups.keys()].filter(k => groups.get(k).some(i => !m.all[i].done || i === sel))
     .sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
   const pick = keys.includes(v.projectPick) ? v.projectPick : undefined;
@@ -101,7 +94,7 @@ export function renderProjects(v, t, jumpKey = null) {
     const { header, rows, footer } = projectList(v, t, k, groups.get(k), m, sel);
     const file = m.all[groups.get(k)[0]].file;
     list.push(header);
-    for (const item of projectOutline(file, v.files.get(file), v.config.overviewGroups, rows.map(i => m.all[i]))) {
+    for (const item of projectOutline(file, v.files.get(file), v.config.overviewGroups, rows.map(i => m.all[i]), v.hideDone)) {
       if (item.virtual) { list.push(v.mapSection(t, item)); continue; }
       const i = m.all.findIndex(it => it.file === item.file && it.line === item.line && it.nth === item.nth);
       if (jump?.index === i) {
@@ -115,6 +108,7 @@ export function renderProjects(v, t, jumpKey = null) {
   return v_flex().id("projects").size_full().bg(t.background).text_color(t.foreground).text_size(13)
     .child(h_flex().px(16).pt(14).pb(12).gap(10).items_start().flex_wrap()
       .child(v.viewTabs(t, false, file))
+      .child(v.hideDoneToggle(t))
       .children(keys.map((k) => card(v, t, k, groups.get(k), m, k === pick))))
     .child(h_flex().flex_1().min_h(0).border_t(1).border_color(t.border)
       .child(v_flex().id("pp-left").flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.projectScroll).px(10).pb(10).gap(1)
@@ -159,9 +153,9 @@ function projectList(v, t, k, idx, m, sel) {
     for (let c = i + 1; c < m.all.length && m.all[c].indent > m.all[i].indent; c++) if (!m.all[c].done) kids.push(c);
     return [i, ...kids];
   });
-  // 已完成父项下仍在等验收的子项也列出来，左表能看到“全部通过”会勾的每一条。
-  for (const i of idx) if (!m.all[i].done && m.all[i].flags.includes(tags.acceptance) && !rows.includes(i)) rows.push(i);
-  if (idx.includes(sel) && !rows.includes(sel)) rows.push(sel);
+  // 已完成父项下的未完成子项继续显示。
+  for (const i of idx) if (!m.all[i].done && !rows.includes(i)) rows.push(i);
+  if (idx.includes(sel) && !rows.includes(sel) && (!v.hideDone || !m.all[sel].done)) rows.push(sel);
   const review = idx.filter((i) => !m.all[i].done && m.all[i].flags.includes(tags.acceptance)).length;
   const header = h_flex().mt(12).px(8).pb(4).gap(8).items_center()
       .child(div().id(`pl-${k ?? "-"}`).font_semibold().text_color(sp?.active ? t.accent : t.foreground)
@@ -170,7 +164,7 @@ function projectList(v, t, k, idx, m, sel) {
         .child(k ?? v.ui.noSpace))
       .child(div().text_size(11.5).text_color(t.dim).child(legendOf(v, counted(idx, m))))
       .when(review > 0, (el) => el.child(div().flex_1()).child(v.acceptAllButton(t, m.all[idx[0]].file, k, review)));
-  const footer = doneTops && div().px(8).pt(2).text_size(11.5).text_color(t.dim).child(v.ui.doneCount(doneTops));
+  const footer = !v.hideDone && doneTops && div().px(8).pt(2).text_size(11.5).text_color(t.dim).child(v.ui.doneCount(doneTops));
   return { header, rows, footer };
 }
 
@@ -206,7 +200,7 @@ function row(v, t, i, m, sel, related, indent = m.all[i].indent) {
     .when(downOpen > 0, (el) => el.child(div().flex_shrink_0().text_size(11.5).text_color(t.working).child(`➡ ${downOpen}`)))
     .when(it.comments.some((c) => !c.done), (el) => el.child(div().flex_shrink_0().text_size(11.5).text_color(t.working)
       .child(`💬${it.comments.filter((c) => !c.done).length}`)))
-    .when(Boolean(it.agent), (el) => el.child(agentMini(v, t, it.agent, m)));
+    .child(v.sessionBadge(t, it, m.live.get(it.agent)));
 }
 
 // 检视台里可点击的一行：点了就选中它。
@@ -216,7 +210,7 @@ function link(v, t, k, m, prefix, indent = 0) {
     .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { v.selected = keyOf(it); v.mapTarget = it.file; cx.notify(); })
     .child(stateIcon(t, m.shown[k]))
     .child(div().flex_1().min_w(0).truncate().text_color(it.done ? t.dim : t.foreground).when(it.done, (el) => el.line_through()).child(it.title))
-    .when(Boolean(it.agent), (el) => el.child(agentMini(v, t, it.agent, m)));
+    .child(v.sessionBadge(t, it, m.live.get(it.agent)));
 }
 
 // prompt 里去掉对话行（评论、回复、决定、验收意见），剩下的才是给 agent 的指令。
@@ -323,6 +317,10 @@ function inspector(v, t, i, m) {
   const kids = [];
   for (let c = i + 1; c < m.all.length && m.all[c].indent > it.indent; c++) kids.push(c);
   const down = m.graph.down[i];
+  const visible = k => !v.hideDone || !m.all[k].done;
+  const prerequisites = it.deps.map(id => ({ id, k: m.all.findIndex(x => x.id === id) }))
+    .filter(({ k }) => k < 0 || visible(k));
+  const dependents = down.filter(visible), children = kids.filter(visible);
   const s = m.shown[i];
   return [
     h_flex().gap(10).items_start()
@@ -341,16 +339,15 @@ function inspector(v, t, i, m) {
     v.sessionCard(t, it, f),
     statusBlock(v, t, it, chips),
     ...processBlock(v, t, it, i),
-    it.deps.length > 0 && section(t, v.ui.prerequisites(it.deps.length - unmet.length, it.deps.length), it.deps.map((id) => {
-      const k = m.all.findIndex((x) => x.id === id);
+    prerequisites.length > 0 && section(t, v.ui.prerequisites(it.deps.length - unmet.length, it.deps.length), prerequisites.map(({ id, k }) => {
       return k >= 0 ? link(v, t, k, m, "up") : div().text_color(t.blocked).child(v.ui.missingId(id));
     })),
-    down.length > 0 && section(t, v.ui.dependents(down.length), down.flatMap((d) => [
+    dependents.length > 0 && section(t, v.ui.dependents(down.length), dependents.flatMap((d) => [
       link(v, t, d, m, "dn"),
-      ...m.graph.down[d].filter((x) => x !== i).map((x) => link(v, t, x, m, `dn2-${d}`, 1)),
+      ...m.graph.down[d].filter((x) => x !== i && visible(x)).map((x) => link(v, t, x, m, `dn2-${d}`, 1)),
     ])),
-    kids.length > 0 && section(t, v.ui.subtasks(kids.filter((c) => m.all[c].done).length, kids.length),
-      kids.map((c) => link(v, t, c, m, "kid", (m.all[c].indent - it.indent - 2) / 2))),
+    children.length > 0 && section(t, v.ui.subtasks(kids.filter((c) => m.all[c].done).length, kids.length),
+      children.map((c) => link(v, t, c, m, "kid", (m.all[c].indent - it.indent - 2) / 2))),
   ].filter(Boolean);
 }
 

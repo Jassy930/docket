@@ -1,5 +1,5 @@
 import { Background, div, PathBuilder } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
 import { canDrop, hitNode, layoutMap, zoomAt } from "./mindmap.js";
 import { stateIcon } from "./projects.js";
@@ -17,7 +17,7 @@ export function fit(m, overview = false) {
 }
 
 export function arrange(m, reveal = -1) {
-  m.layout = layoutMap(m.title, m.items, m.folded);
+  m.layout = layoutMap(m.title, m.items, m.folded, m.hideDone);
   if (!m.camera) return fit(m);
   const n = m.layout.nodes.find(n => n.i === reveal);
   if (!n || reveal < 0) return;
@@ -84,8 +84,10 @@ function topic(v, m, n, z, t) {
     .when(!selected && !target, el => el.hover(s => s.bg(t.hover)))
     .when(m.drag?.moving && m.drag.from === n.i, el => el.opacity(0.45))
     .child(stateIcon(t, m.states[n.i]).w(12 * z).text_size(12 * z))
-    .child(div().flex_1().min_w(0).truncate().text_color(item.done ? t.muted : t.foreground)
-      .when(n.depth === 1, el => el.font_semibold()).child(n.label))
+    .child(v_flex().flex_1().min_w(0).gap(2 * z)
+      .child(div().truncate().text_color(item.done ? t.muted : t.foreground)
+        .when(n.depth === 1, el => el.font_semibold()).child(n.label))
+      .child(v.sessionBadge(t, item, m.live.get(item.agent), z)))
     .when(n.count > 0, el => el.child(toggle()));
 }
 

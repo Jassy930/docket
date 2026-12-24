@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
 import { agents, focused, spaces } from "herdr";
-import { subProgress } from "./todo.js";
+import { subProgress, treeShape } from "./todo.js";
 import { processBlock, stateIcon, statusBlock } from "./projects.js";
 
 export function button(t, id, label, click, primary = false) {
@@ -55,10 +55,7 @@ function session(v, m, t, node, link) {
 
 export function mapDetails(v, m, t, { select, create, link }) {
   const i = m.selected, it = m.items[i], u = v.ui;
-  const kids = [];
-  for (let k = i + 1; k < m.items.length && m.items[k].indent > it.indent; k++) {
-    if (m.items[k].indent === it.indent + 2) kids.push(k);
-  }
+  const kids = treeShape(m.items, v.hideDone).children.get(i);
   const { done, total } = subProgress(m.items, i);
   const state = m.states[i];
   return v_flex().id("map-inspector").w(384).h_full().min_w(0).border_l(1).border_color(t.border).bg(t.surface)
@@ -82,6 +79,6 @@ export function mapDetails(v, m, t, { select, create, link }) {
             .hover(s => s.bg(t.hover)).on_click((_e, cx) => select(cx, k))
             .child(stateIcon(t, m.states[k]))
             .child(div().flex_1().min_w(0).truncate().child(child.title).tooltip(child.title))
-            .when(child.agent, row => row.child(div().text_size(11.5).text_color(t.muted).child(child.agent)));
+            .child(v.sessionBadge(t, child, m.live.get(child.agent)));
         })))));
 }

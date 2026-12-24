@@ -4,7 +4,7 @@ import { h_flex, v_flex, Input } from "gpui-base";
 import { agents } from "herdr";
 import { localTag, tags } from "./i18n.js";
 import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState,
-  renameItem, setAgent, subProgress, toggle, treeContext, unmetDeps, ymd } from "./todo.js";
+  renameItem, setAgent, subProgress, toggle, treeContext, treeShape, unmetDeps, ymd } from "./todo.js";
 import { OVERVIEW, isCoordinator, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "./map-source.js";
 import { canDrop, initialFolds, zoomAt } from "./mindmap.js";
 import { arrange, canvas, fit } from "./map-canvas.js";
@@ -34,7 +34,7 @@ export function openMap(v, file, section = null) {
   const text = file ? snapshot(v, file) : v.practice;
   const items = mapItems(v, file, text);
   const m = {
-    file, title: file ? fileName(v.ui, file) : name, text, items,
+    file, title: file ? fileName(v.ui, file) : name, text, items, hideDone: v.hideDone,
     selected: -1, folded: initialFolds(items), w: v.treeMap?.w || 950, h: v.treeMap?.h || 600,
   };
   if (section) {
@@ -193,6 +193,7 @@ function header(v, m, t) {
     }).max_w(200).overflow_hidden().tooltip(u.mapProject))
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(m.file ? t.muted : t.working)
       .child(m.file ? u.treeCount(m.items.filter(i => !i.virtual).length, m.items.filter(i => !i.virtual && i.done).length) : u.mapTemporary))
+    .child(v.hideDoneToggle(t))
     .when(m.w > 760, e => e.child(button(t, "collapse", u.mapFold, cx => fold(cx, true)))
       .child(button(t, "expand", u.mapExpand, cx => fold(cx, false))))
     .child(button(t, "new", "＋ " + u.treeAddTop, cx => startInput(v, m, cx, -1), true));
@@ -228,7 +229,9 @@ function details(v, m, t) {
   const { previous, next, parent } = treeContext(source.items, local);
   // 排序和缩进只能用图上与原文件中相同的相邻兄弟。
   const shown = treeContext(m.items, i);
-  const adjacent = (a, b) => a && b && !b.virtual && a.file === b.file && a.line === b.line && a.nth === b.nth;
+  const node = m.layout.nodes.find(n => n.i === i);
+  const adjacent = (a, b) => a && b && !b.virtual && a.file === b.file && a.line === b.line && a.nth === b.nth &&
+    m.layout.nodes.some(n => n.i === m.items.indexOf(b) && n.parent === node?.parent);
   const { done, total } = subProgress(m.items, i);
   const state = m.states[i];
   const flags = item.flags.filter(f => state !== "review" || f !== tags.acceptance);
@@ -243,7 +246,7 @@ function details(v, m, t) {
     .when(adjacent(previous, shown.previous), el => el.child(button(t, "up", "↑", move("up", source.items.indexOf(previous))).tooltip(u.treeMoveUp))
       .when(!isCoordinator(item), e => e.child(button(t, "in", "→", move("in", local)).tooltip(u.treeIndent))))
     .when(adjacent(next, shown.next), el => el.child(button(t, "down", "↓", move("down", local + 1 + subProgress(source.items, source.items.indexOf(next)).total)).tooltip(u.treeMoveDown)))
-    .when(parent, el => el.child(button(t, "out", "←", move("out", after(source.items, source.items.indexOf(parent)) - subProgress(source.items, local).total - 1)).tooltip(u.treeOutdent)))
+    .when(parent && (!m.hideDone || !parent.done), el => el.child(button(t, "out", "←", move("out", after(source.items, source.items.indexOf(parent)) - subProgress(source.items, local).total - 1)).tooltip(u.treeOutdent)))
     .child(button(t, "done", item.done ? u.mapReopen : "✓ " + u.states.done,
       cx => commit(v, m, cx, source, toggle(source.text, item.line, item.nth, ymd(new Date())), local)))
     .child(button(t, "rename", u.mapRename, cx => startInput(v, m, cx, i, true)))
@@ -284,13 +287,26 @@ export function renderTree(v, t) {
     m = refresh(v, m, text);
   }
   if (!m.missing && m.notice === v.ui.mapMissing) m.notice = null;
+  if (m.hideDone !== v.hideDone) {
+    m.hideDone = v.hideDone;
+    m.drag = null;
+    arrange(m);
+  }
+  if (m.hideDone && m.selected >= 0 && !m.draft) {
+    const { roots, children } = treeShape(m.items, true);
+    if (!roots.includes(m.selected) && ![...children.values()].some(kids => kids.includes(m.selected))) {
+      m.selected = -1;
+      m.inspect = false;
+      m.question = m.linking = v.picking = null;
+    }
+  }
   if (m.files !== v.files) {
     const all = m.file && m.items.some(it => it.deps.length) ? v.items() : m.items;
     m.unmet = m.items.map(it => unmetDeps(all, it));
     m.files = v.files;
   }
-  const live = new Map(agents().map(a => [a.address, a.status]));
-  m.states = effectiveStates(m.items, m.items.map((it, i) => progressState(it, live.get(it.agent), m.unmet[i])));
+  m.live = new Map(agents().map(a => [a.address, a]));
+  m.states = effectiveStates(m.items, m.items.map((it, i) => progressState(it, m.live.get(it.agent)?.status, m.unmet[i])));
   const actions = inspectorActions(v, m);
   return v_flex().id("tree-view").relative().size_full().overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
     .child(header(v, m, t))

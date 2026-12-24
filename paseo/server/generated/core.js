@@ -3,7 +3,7 @@ var protocol = {
   zh: {
     attachment: "附图",
     tags: { approval: "待确认", intervention: "介入", acceptance: "待验收", research: "调研", hub: "hub" },
-    kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", reply: "回复", report: "汇报", status: "现状" },
+    kinds: { decision: "决定", feedback: "验收意见", comment: "用户评论", question: "询问", reply: "回复", report: "汇报", status: "现状" },
     roles: { pending: "待处理", resolved: "已处理", user: "用户", leader: "leader" },
     events: {
       confirm: "用户在面板确认了",
@@ -20,7 +20,7 @@ var protocol = {
   en: {
     attachment: "Attachment",
     tags: { approval: "to-confirm", intervention: "needs-you", acceptance: "to-accept", research: "survey", hub: "hub" },
-    kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", reply: "Reply", report: "Report", status: "Status" },
+    kinds: { decision: "Decision", feedback: "Review feedback", comment: "User comment", question: "Question", reply: "Reply", report: "Report", status: "Status" },
     roles: { pending: "pending", resolved: "resolved", user: "user", leader: "leader" },
     events: {
       confirm: "The user confirmed",
@@ -142,7 +142,29 @@ var ui = {
     projects: "项目进展",
     tree: "事项树实验",
     mapTitle: "事项脑图",
-    treeHint: "拖动画布平移    ·    拖到另一项下拆分    ·    双击改名    ·    Tab 新增子项",
+    mapOverview: "全局总览",
+    mapAddInbox: "新增到未归属 space",
+    mapSession: "关联会话",
+    mapDispatch: "派发任务",
+    mapAsk: "询问",
+    mapSend: "发送",
+    mapQuestion: "输入问题，回车发送",
+    mapSessionState: "会话状态",
+    mapStateAge: (age) => "当前状态已持续 " + age,
+    sessionStatus: (state) => "会话 · " + state,
+    hideDone: "不显示已完成",
+    mapSent: (addr) => "已发给 " + addr,
+    mapSentNoLog: (addr) => "已发给 " + addr + "，问答记录写入失败，请勿重复发送",
+    mapOwner: "创建负责事项",
+    mapOwnerTitle: (title) => "统筹" + title,
+    mapOwnerNote: "在原项目新增一条独立事项，用于关联负责会话。已有子项保持原归属。",
+    mapOwnerTask: "汇总本分组进度与阻碍，保留原有负责人、审批和暂停约束。未经确认不恢复暂停任务。",
+    mapInboxTarget: (name) => "新建会话会把所属整支移至 " + name,
+    mapNoParent: "本项目没有可接收汇报的上级会话，此次派发无上级。",
+    mapUnlinked: "尚未关联会话",
+    mapDetails: "事项详情",
+    mapNoSessions: "当前项目暂无可关联的会话",
+    treeHint: "单击查看详情和会话    ·    拖动拆分    ·    双击改名    ·    Tab 新增子项",
     mapDemo: "练习图",
     mapTemporary: "仅供练习，不写入项目",
     mapFit: "适应画布",
@@ -156,7 +178,7 @@ var ui = {
     mapInvalid: "请只输入标题，并检查原事项是否有重复标记",
     mapBroken: "请检查 Markdown 层级，每级缩进两个空格，子项之间不要插入标题",
     mapMissing: "项目文件已移走，请切换项目",
-    mapDrop: "拖到其他事项上成为子项，拖到左侧项目名上提升为顶层事项",
+    mapDrop: "拖到同一项目的事项下拆分，拖到左侧根节点上提升为原项目顶层",
     mapProject: "切换项目",
     mapToggle: "展开或收起分支",
     treeInput: "输入事项标题，回车保存",
@@ -176,7 +198,7 @@ var ui = {
     done: "已完成",
     working: "工作中",
     blocked: "等你处理",
-    finished: "做完了",
+    finished: "本轮完成",
     idle: "空闲",
     ended: "已结束",
     stopped: "停了",
@@ -326,7 +348,29 @@ var ui = {
     projects: "Project progress",
     tree: "Task tree experiment",
     mapTitle: "Task map",
-    treeHint: "Drag to pan    ·    Drop on a task to nest    ·    Double-click to rename    ·    Tab to add a child",
+    mapOverview: "Global overview",
+    mapAddInbox: "Add to unassigned tasks",
+    mapSession: "Link session",
+    mapDispatch: "Dispatch",
+    mapAsk: "Ask",
+    mapSend: "Send",
+    mapQuestion: "Enter a question and press Return",
+    mapSessionState: "Session status",
+    mapStateAge: (age) => "Time in this state · " + age,
+    sessionStatus: (state) => "Session · " + state,
+    hideDone: "Hide completed",
+    mapSent: (addr) => "Sent to " + addr,
+    mapSentNoLog: (addr) => "Sent to " + addr + ". History could not be saved. Avoid resending.",
+    mapOwner: "Create coordinator task",
+    mapOwnerTitle: (title) => "Coordinate " + title,
+    mapOwnerNote: "Add a separate task to the source project to link a coordinator. Existing tasks keep their owners.",
+    mapOwnerTask: "Summarize progress and blockers. Preserve existing assignments and approval requirements. Keep paused tasks on hold.",
+    mapInboxTarget: (name) => "A new session moves the entire branch to " + name,
+    mapNoParent: "No available parent session in this project. The task has no reporting session.",
+    mapUnlinked: "No linked session",
+    mapDetails: "Task details",
+    mapNoSessions: "No sessions available in this project",
+    treeHint: "Click for details and sessions    ·    Drag to nest    ·    Double-click to rename    ·    Tab to add a child",
     mapDemo: "Practice",
     mapTemporary: "Practice only · Changes are not saved",
     mapFit: "Fit view",
@@ -340,7 +384,7 @@ var ui = {
     mapInvalid: "Enter a title only and check the task for duplicate metadata.",
     mapBroken: "Use two spaces per level and keep headings outside task branches.",
     mapMissing: "The project file was moved. Switch projects.",
-    mapDrop: "Drop on a task to nest it, or on the project name on the left to move it to the top level",
+    mapDrop: "Drop on a task in the same project to nest it, or on the root to promote it within its original project",
     mapProject: "Switch project",
     mapToggle: "Expand or collapse branch",
     treeInput: "Enter a task title, then press Enter",
@@ -505,12 +549,44 @@ var ui = {
     askLiaison: (title, script, token, guide) => `A decision is needed on “${title}”. Run bun "${script}" list --space "${token}" to review the item. ${guideSection("en", guide, "Pending decisions")}`
   }
 };
-function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null) {
+function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null, context = null) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
-  const instructed = item.prompt.split(`
-`).some((line) => line && !threadEntry(line));
-  const body = [item.title, instructed ? item.prompt : [item.detail, item.prompt].filter(Boolean).join(`
-`)].filter(Boolean).join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
+  const zh = lang === "zh", separator = zh ? "。" : ". ";
+  const instructions = item.prompt.split(`
+`).filter((line) => !threadEntry(line)).join(`
+`);
+  const history = item.prompt.split(`
+`).filter((line) => threadEntry(line)).join(`
+`);
+  const status = (it) => it.status ? [it.status.date, it.status.text].filter(Boolean).join(" · ") : it.detail.split(`
+`)[0];
+  const body = [
+    item.title,
+    context && (zh ? "来源文件 " : "Task file ") + context.file + "  " + item.line + (item.nth ? "  --nth " + item.nth : ""),
+    context?.parents.length && (zh ? "所属层级 " : "Task path ") + [...context.parents.map((it) => it.title), item.title].join(" / "),
+    context?.parents.map((node) => {
+      const it = node.owner ?? node;
+      return [
+        zh ? "上级背景（仅供参考）" : "Parent context (reference only)",
+        node.title,
+        it.agent && "agent:" + it.agent,
+        it.status && status(it),
+        it.detail,
+        it.prompt.split(`
+`).filter((line) => !threadEntry(line)).join(`
+`)
+      ].filter(Boolean).join(" · ");
+    }).join(separator),
+    item.detail && (zh ? "详情 " : "Details ") + item.detail,
+    item.status && (zh ? "当前进展 " : "Current progress ") + status(item),
+    instructions && (zh ? "执行要求 " : "Instructions ") + instructions,
+    history && (zh ? "历史记录（保留已有决定与约束） " : "History (preserve existing decisions and constraints) ") + history,
+    context?.dependencies.length && (zh ? "前置依赖 " : "Prerequisites ") + context.dependencies.map((it) => {
+      const state = !it.title ? zh ? "未找到" : "missing" : it.done ? zh ? "已完成" : "done" : zh ? "未完成" : "open";
+      return ["id:" + it.id, it.title, state, it.agent, it.title && status(it)].filter(Boolean).join(" · ");
+    }).join(separator),
+    context?.children.length && (zh ? "下级事项（仅限本项目，保留负责人、审批和暂停约束）" : "Child tasks (same project only, preserve owners, approvals and holds) ") + context.children.map((it) => [it.line.trim(), status(it)].filter(Boolean).join(" · ")).join(separator)
+  ].filter(Boolean).join(separator).replace(/\s*\n\s*/g, " ");
   const childDispatch = childDispatchCommand && childSpace ? lang === "zh" ? `需要拆分任务时，可以在项目文件中先写好缩进的子事项，再用 ${childDispatchCommand} "<子事项整行>" --space ${childSpace} --agent "<key>" 继续派发。新会话会挂在当前会话下面，并把结果先汇报给你。` : `When the task needs splitting, first add indented child items to the project file, then use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --agent "<key>" to dispatch them. Each new session is attached below your session and reports back to you first.` : lang === "zh" ? "不要启动其他 agent；" : "Do not start other agents. ";
   if (lang === "zh")
     return [
@@ -622,6 +698,8 @@ function unmetDeps(items, it) {
 function subProgress(items, i) {
   let done = 0, total = 0;
   for (let k = i + 1;k < items.length && items[k].indent > items[i].indent; k++) {
+    if (items[k].virtual)
+      continue;
     total++;
     if (items[k].done)
       done++;
@@ -1072,7 +1150,7 @@ function moveItem(text, line, nth, direction) {
   return lines.join(`
 `);
 }
-function treeShape(items) {
+function treeShape(items, hideDone = false) {
   const children = new Map(items.map((_item, i) => [i, []]));
   const roots = [];
   const stack = [];
@@ -1085,7 +1163,16 @@ function treeShape(items) {
       roots.push(i);
     stack.push(i);
   });
-  return { roots, children };
+  if (!hideDone)
+    return { roots, children };
+  const visible = (indices) => indices.flatMap((i) => {
+    const kids = visible(children.get(i));
+    children.set(i, kids);
+    if (items[i].done)
+      return kids;
+    return items[i].virtual && !kids.length ? [] : [i];
+  });
+  return { roots: visible(roots), children };
 }
 function moveBranch(text, item, target) {
   const lines = text.split(`
@@ -1156,6 +1243,11 @@ var mod_default = {
     width: 440
   },
   palette: [
+    {
+      title: "全局总览 / Global overview",
+      command: "docket.overview",
+      words: "todo global overview mind map 全局 总览 脑图"
+    },
     {
       title: "新建事项 / New task",
       command: "mod.open",
@@ -1248,6 +1340,8 @@ function loadConfig(home, { create = false } = {}) {
     dataHome: home,
     todoDir,
     hubSpace: saved?.hubSpace ?? "todo-hub",
+    overviewFiles: saved?.overviewFiles,
+    overviewGroups: saved?.overviewGroups ?? {},
     agents,
     policy: { defaultAgent: "claude", leaderAgent: "claude", liaisonAgent: null, limits: {}, guide: "", notesFile: null, autoCleanup: true, ...saved?.policy },
     configured: saved !== null

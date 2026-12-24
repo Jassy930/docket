@@ -97,18 +97,23 @@ export function overviewItems(source, groups = {}) {
 }
 
 // 列表只借用分类和展示缩进，操作、计数和验收仍使用原事项。
-export function projectOutline(file, text, groups, visible) {
-  if (!groups?.[file]?.sections?.length) return visible;
-  const items = overviewItems(new Map([[file, text]]), groups);
+export function projectOutline(file, text, groups, visible, hideDone = false) {
+  const grouped = Boolean(groups?.[file]?.sections?.length);
+  if (!grouped && !hideDone) return visible;
+  const items = grouped ? overviewItems(new Map([[file, text]]), groups) : parseFile(file, text);
+  const indents = new Map(), { roots, children } = treeShape(items, hideDone);
+  const visit = (indices, indent) => indices.forEach(i => { indents.set(items[i], indent); visit(children.get(i), indent + 2); });
+  visit(roots, grouped ? -2 : 0);
   const key = it => it.nth + "|" + it.line;
   const kept = new Set(visible.map(key));
   return items.filter((it, i) => {
+    if (!indents.has(it)) return false;
     if (!it.virtual) return kept.has(key(it));
     if (it.virtual !== "section") return false;
     for (let k = i + 1; k < items.length && items[k].indent > it.indent; k++)
       if (!items[k].virtual && kept.has(key(items[k]))) return true;
     return false;
-  }).map(it => ({ ...it, indent: it.indent - 2 }));
+  }).map(it => ({ ...it, indent: indents.get(it) }));
 }
 
 // 找到最近的同项目上级会话。跨项目展示不改变汇报归属。
