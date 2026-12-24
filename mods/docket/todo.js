@@ -544,3 +544,51 @@ export function treeShape(items) {
   });
   return { roots, children };
 }
+
+// 用同一份原文定位两个块。目标在源块后面时，删除源块会改变它的行号。
+export function moveBranch(text, item, target) {
+  const lines = text.split("\n");
+  const start = locate(lines, item.line, item.nth);
+  const parent = target ? locate(lines, target.line, target.nth) : -1;
+  if (start < 0 || (target && parent < 0)) return text;
+  const end = blockEnd(lines, start);
+  if (parent >= start && parent < end) return text;
+  let at = target ? blockEnd(lines, parent) : lines.length - (text.endsWith("\n") ? 1 : 0);
+  const block = lines.splice(start, end - start);
+  if (at >= end) at -= block.length;
+  lines.splice(at, 0, ...shiftIndent(block, (target ? target.indent + 2 : 0) - item.indent));
+  return lines.join("\n");
+}
+
+// 标签可能夹在标题中间。用解析器的规则识别各字段，改名时保留原始拼写。
+export function renameItem(text, item, title) {
+  const name = title.trim().replace(/\s+/g, " ");
+  if (!name || name === item.title || parse("- [ ] " + name)[0].title !== name) return text;
+  return replaceLine(text, item.line, item.nth, line => {
+    const body = ITEM.exec(line)[3];
+    const fields = body.split(/\s+/).filter(word =>
+      [DUE, AGENT, DONE, ID, DEP, TAG].some(pattern => word.match(pattern)));
+    const next = line.slice(0, line.length - body.length) + [name, ...fields].join(" ");
+    return parse(next)[0]?.title === name ? next : line;
+  });
+}
+
+// 若标题等非缩进行截断了子树，缩进解析与实际可搬移的文本块会不一致。
+export function intactBranches(text) {
+  const stack = [];
+  let closed = Infinity;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const depth = /^\s*/.exec(line)[0].length;
+    if (!ITEM.test(line)) {
+      while (stack.length && stack.at(-1) >= depth) closed = Math.min(closed, stack.pop());
+      continue;
+    }
+    if (depth > closed) return false;
+    closed = Infinity;
+    while (stack.length && stack.at(-1) >= depth) stack.pop();
+    if (depth !== stack.length * 2 || line.slice(0, depth).includes("\t")) return false;
+    stack.push(depth);
+  }
+  return true;
+}

@@ -34,7 +34,7 @@ export default class Todo extends View {
       this.projectScroll = ScrollHandle.new();
       this.detailScroll = ScrollHandle.new();
     }
-    if (this.tree || checking()) this.treeScroll = ScrollHandle.new();
+    if (this.tree || checking()) this.treeFocus = cx.focus_handle();
     this.isPanel = !this.overlay && !view; // 只有侧栏负责角标、提醒、归档；带任何 view 的副本都不算
     this.ages = new Map(); // agent 地址 → { status, ms }：hc 记录的最近一次状态变化时间
     this.agePending = new Set();
@@ -187,15 +187,29 @@ export default class Todo extends View {
   async load(cx, names) {
     // 每批目录变化重列文件，以便发现新建和改名的项目。
     names ??= (await this.readConfig()).files;
-    const entries = await Promise.all(names.map(async (file) =>
-      [file, await readTextFile(this.config.todoDir + "/" + file)]));
+    const entries = await Promise.all(names.map(async file => {
+      const text = await readTextFile(this.config.todoDir + "/" + file);
+      if (text !== null) this.fileItems(file, text);
+      return [file, text];
+    }));
     this.files = new Map(entries.filter(([, text]) => text !== null));
+    this.parsed?.forEach((_, file) => { if (!this.files.has(file)) this.parsed.delete(file); });
     this.check();
     cx.notify();
   }
 
+  // 渲染和目录监听都可能频繁触发，只有原文变化的项目需要重新解析。
+  fileItems(file, text = this.files.get(file)) {
+    this.parsed ??= new Map();
+    const cached = this.parsed.get(file);
+    if (cached && cached.text === text) return cached.items;
+    const items = parseFile(file, text);
+    this.parsed.set(file, { text, items });
+    return items;
+  }
+
   items() {
-    return [...this.files].flatMap(([file, text]) => parseFile(file, text));
+    return [...this.files.keys()].flatMap(file => this.fileItems(file));
   }
 
   // done 在写入成功后调用；unchanged 在确定无需写入时调用。
@@ -208,7 +222,7 @@ export default class Todo extends View {
         if (next === expected) return unchanged?.(cx);
         try {
           await writeTextFile(path, next, expected);
-          this.files.set(file, next);
+          this.files = new Map(this.files).set(file, next);
           this.check();
           cx.notify();
           done?.(cx);
@@ -364,10 +378,11 @@ export default class Todo extends View {
   render(cx) {
     const t = theme();
     if (checking()) {
-      // The host skips asynchronous config loading during check. Materialize all three views in both languages.
+      // The host skips asynchronous config loading during check. Materialize all views in both languages.
       return v_flex().children(Object.keys(ui).map((lang) => {
         this.setLanguage(lang);
         Object.assign(this, this.checkInputs[lang]);
+        this.treeMap = this.practice = null;
         this.files = new Map(Object.entries(SAMPLE(lang)));
         this.config = { configured: lang === "en", policy: {} };
         this.skillMatches = false;
@@ -379,7 +394,7 @@ export default class Todo extends View {
           this.bulk = armed ? { file: it.file, snapshot: acceptSnapshot(all.filter((x) => x.file === it.file)) } : null;
           return v_flex().id(`check-groups-${armed}`).children(this.groups(t, itemViews(all, this.today).project, all, { spaces: spaces(), agents: new Map() }));
         };
-        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), renderTree(this, t), this.renderQuick(t)]);
+        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), renderTree(this), this.renderQuick(t)]);
       }));
     }
     if (this.loadError) return div().p(16).text_color(t.blocked).child(this.ui.loadError(this.loadError));
@@ -387,14 +402,14 @@ export default class Todo extends View {
     this.refreshAges(cx);
     if (this.overlay) return this.renderQuick(t);
     if (this.board) return renderProjects(this, t);
-    if (this.tree) return renderTree(this, t);
+    if (this.tree) return renderTree(this);
     if (!this.isPanel) return div().p(16).text_color(t.dim).child(this.ui.unknownView);
     return this.renderPanel(t);
   }
 
   // agent 的状态一变，就向 hc 取一次它的 status_ms（最近一次状态变化时间），用来显示“停了多久”。
   refreshAges(cx) {
-    if (checking() || this.overlay) return;
+    if (checking() || this.overlay || this.tree) return;
     for (const a of agents()) {
       if (this.ages.get(a.address)?.status === a.status || this.agePending.has(a.address)) continue;
       this.agePending.add(a.address);

@@ -140,6 +140,35 @@ var ui = {
     tasks: "Docket",
     newTask: "新建事项",
     projects: "项目进展",
+    tree: "事项树实验",
+    mapTitle: "事项脑图",
+    treeHint: "拖动画布平移    ·    拖到另一项下拆分    ·    双击改名    ·    Tab 新增子项",
+    mapDemo: "练习图",
+    mapTemporary: "仅供练习，不写入项目",
+    mapFit: "适应画布",
+    mapFold: "收起分支",
+    mapExpand: "全部展开",
+    mapCancel: "取消",
+    mapSave: "保存",
+    mapRename: "改名",
+    mapReopen: "重新打开",
+    mapBusy: "事项已更新，请重新选择后再操作",
+    mapInvalid: "请只输入标题，并检查原事项是否有重复标记",
+    mapBroken: "请检查 Markdown 层级，每级缩进两个空格，子项之间不要插入标题",
+    mapMissing: "项目文件已移走，请切换项目",
+    mapDrop: "拖到目标事项上，松开后成为子项。拖到中心可提升为顶层事项",
+    mapProject: "切换项目",
+    mapToggle: "展开或收起分支",
+    treeInput: "输入事项标题，回车保存",
+    treeAddTop: "新增顶层事项",
+    treeAddChild: "新增子项",
+    treeChildOf: (title) => `拆分到「${title}」下面`,
+    treeMoveUp: "上移",
+    treeMoveDown: "下移",
+    treeIndent: "缩进为子项",
+    treeOutdent: "提升一级",
+    treeCount: (total, done) => `${total} 项 · ${done} 项完成`,
+    treeEmpty: "这个项目还没有事项。",
     progress: "进展",
     today: "今天",
     tomorrow: "明天",
@@ -295,6 +324,35 @@ var ui = {
     tasks: "Docket",
     newTask: "New task",
     projects: "Project progress",
+    tree: "Task tree experiment",
+    mapTitle: "Task map",
+    treeHint: "Drag to pan    ·    Drop on a task to nest    ·    Double-click to rename    ·    Tab to add a child",
+    mapDemo: "Practice",
+    mapTemporary: "Practice only · Changes are not saved",
+    mapFit: "Fit view",
+    mapFold: "Collapse",
+    mapExpand: "Expand all",
+    mapCancel: "Cancel",
+    mapSave: "Save",
+    mapRename: "Rename",
+    mapReopen: "Reopen",
+    mapBusy: "Tasks changed. Please select again.",
+    mapInvalid: "Enter a title only and check the task for duplicate metadata.",
+    mapBroken: "Use two spaces per level and keep headings outside task branches.",
+    mapMissing: "The project file was moved. Switch projects.",
+    mapDrop: "Drop on a task to make a subtask, or on the center to move to the top level",
+    mapProject: "Switch project",
+    mapToggle: "Expand or collapse branch",
+    treeInput: "Enter a task title, then press Enter",
+    treeAddTop: "Add top-level task",
+    treeAddChild: "Add subtask",
+    treeChildOf: (title) => `Split under “${title}”`,
+    treeMoveUp: "Move up",
+    treeMoveDown: "Move down",
+    treeIndent: "Indent as subtask",
+    treeOutdent: "Promote one level",
+    treeCount: (total, done) => `${total} tasks · ${done} done`,
+    treeEmpty: "This project has no tasks yet.",
     progress: "Progress",
     today: "Today",
     tomorrow: "Tomorrow",
@@ -447,12 +505,13 @@ var ui = {
     askLiaison: (title, script, token, guide) => `A decision is needed on “${title}”. Run bun "${script}" list --space "${token}" to review the item. ${guideSection("en", guide, "Pending decisions")}`
   }
 };
-function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand) {
+function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
   const instructed = item.prompt.split(`
 `).some((line) => line && !threadEntry(line));
   const body = [item.title, instructed ? item.prompt : [item.detail, item.prompt].filter(Boolean).join(`
 `)].filter(Boolean).join(lang === "zh" ? "。" : ". ").replace(/\s*\n\s*/g, " ");
+  const childDispatch = childDispatchCommand && childSpace ? lang === "zh" ? `需要拆分任务时，可以在项目文件中先写好缩进的子事项，再用 ${childDispatchCommand} "<子事项整行>" --space ${childSpace} --agent "<key>" 继续派发。新会话会挂在当前会话下面，并把结果先汇报给你。` : `When the task needs splitting, first add indented child items to the project file, then use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --agent "<key>" to dispatch them. Each new session is attached below your session and reports back to you first.` : lang === "zh" ? "不要启动其他 agent；" : "Do not start other agents. ";
   if (lang === "zh")
     return [
       to ? "接下来请推进这条 todo 事项：" : "",
@@ -461,7 +520,8 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, att
       reportTool ? `完成、卡住或需要用户拍板时，用 ${reportTool} 工具汇报「<事项标题>：<一句话结论或问题>」。` : reportCommand ? `完成、卡住或需要用户拍板时，${reportHost ? `在派发主机 ${reportHost} 上` : ""}用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
       !reportTool && reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
       attachCommand ? `如需附图，${reportHost ? `在派发主机 ${reportHost} 上` : ""}运行 ${attachCommand}。` : "",
-      `不要启动其他 agent；不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`
+      childDispatch,
+      `不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`
     ].join("");
   return [
     to ? "Continue this task. " : "",
@@ -470,7 +530,7 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, att
     reportTool ? `When finished, blocked, or in need of a decision, use the ${reportTool} tool to report "<task title>: <one-sentence outcome or question>". ` : reportCommand ? `When finished, blocked, or in need of a decision, report${reportHost ? ` on the dispatch host ${reportHost}` : ""} using ${reportCommand} "<task title>: <one-sentence outcome or question>". ` : "",
     !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
     attachCommand ? `To attach an image, run ${attachCommand}${reportHost ? ` on the dispatch host ${reportHost}` : ""}. ` : "",
-    `Do not start other agents or change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`
+    childDispatch + `Do not change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`
   ].join("");
 }
 
@@ -932,6 +992,155 @@ function add(text, title, lang = "zh") {
 ` : "") + `- [ ] ${localized}
 `;
 }
+function addChild(text, line, nth, title, lang = "zh") {
+  const lines = (text ?? "").split(`
+`);
+  const i = locate(lines, line, nth);
+  if (i < 0 || !title.trim())
+    return text;
+  const end = blockEnd(lines, i);
+  const indent = /^\s*/.exec(line)[0].length + 2;
+  const child = add("", title.trim(), lang).trimEnd();
+  lines.splice(end, 0, " ".repeat(indent) + child);
+  return lines.join(`
+`);
+}
+function treeContext(items, i) {
+  const item = items[i];
+  if (!item)
+    return {};
+  let parent, previous, next;
+  for (let k = i - 1;k >= 0; k--) {
+    if (items[k].indent < item.indent) {
+      parent = items[k];
+      break;
+    }
+    if (!previous && items[k].indent === item.indent)
+      previous = items[k];
+  }
+  for (let k = i + 1;k < items.length; k++) {
+    if (items[k].indent < item.indent)
+      break;
+    if (items[k].indent === item.indent) {
+      next = items[k];
+      break;
+    }
+  }
+  const grandparent = parent && [...items.slice(0, items.indexOf(parent))].reverse().find((x) => x.indent < parent.indent);
+  return { parent, grandparent, previous, next };
+}
+function shiftIndent(block, amount) {
+  return block.map((line) => {
+    if (!line.trim() || amount === 0)
+      return line;
+    const indent = /^\s*/.exec(line)[0];
+    return amount > 0 ? " ".repeat(amount) + line : indent.slice(Math.min(indent.length, -amount)) + line.slice(indent.length);
+  });
+}
+function moveItem(text, line, nth, direction) {
+  const lines = (text ?? "").split(`
+`);
+  const items = parse(text);
+  const i = items.findIndex((item2) => item2.line === line && item2.nth === nth);
+  if (i < 0)
+    return text;
+  const item = items[i];
+  const { parent, previous, next } = treeContext(items, i);
+  const start = locate(lines, line, nth);
+  const end = blockEnd(lines, start);
+  if (direction === "in" && previous) {
+    lines.splice(start, end - start, ...shiftIndent(lines.slice(start, end), 2));
+  } else if (direction === "out" && parent) {
+    const block = shiftIndent(lines.slice(start, end), parent.indent - item.indent);
+    lines.splice(start, end - start);
+    const parentStart = locate(lines, parent.line, parent.nth);
+    lines.splice(blockEnd(lines, parentStart), 0, ...block);
+  } else {
+    const neighbor = direction === "up" ? previous : direction === "down" ? next : null;
+    if (!neighbor)
+      return text;
+    const otherStart = locate(lines, neighbor.line, neighbor.nth);
+    const otherEnd = blockEnd(lines, otherStart);
+    if (direction === "up") {
+      const moving = lines.slice(start, end), gap = lines.slice(otherEnd, start), other = lines.slice(otherStart, otherEnd);
+      lines.splice(otherStart, end - otherStart, ...moving, ...gap, ...other);
+    } else {
+      const moving = lines.slice(start, end), gap = lines.slice(end, otherStart), other = lines.slice(otherStart, otherEnd);
+      lines.splice(start, otherEnd - start, ...other, ...gap, ...moving);
+    }
+  }
+  return lines.join(`
+`);
+}
+function treeShape(items) {
+  const children = new Map(items.map((_item, i) => [i, []]));
+  const roots = [];
+  const stack = [];
+  items.forEach((item, i) => {
+    while (stack.length && items[stack.at(-1)].indent >= item.indent)
+      stack.pop();
+    if (stack.length)
+      children.get(stack.at(-1)).push(i);
+    else
+      roots.push(i);
+    stack.push(i);
+  });
+  return { roots, children };
+}
+function moveBranch(text, item, target) {
+  const lines = text.split(`
+`);
+  const start = locate(lines, item.line, item.nth);
+  const parent = target ? locate(lines, target.line, target.nth) : -1;
+  if (start < 0 || target && parent < 0)
+    return text;
+  const end = blockEnd(lines, start);
+  if (parent >= start && parent < end)
+    return text;
+  let at = target ? blockEnd(lines, parent) : lines.length - (text.endsWith(`
+`) ? 1 : 0);
+  const block = lines.splice(start, end - start);
+  if (at >= end)
+    at -= block.length;
+  lines.splice(at, 0, ...shiftIndent(block, (target ? target.indent + 2 : 0) - item.indent));
+  return lines.join(`
+`);
+}
+function renameItem(text, item, title) {
+  const name = title.trim().replace(/\s+/g, " ");
+  if (!name || name === item.title || parse("- [ ] " + name)[0].title !== name)
+    return text;
+  return replaceLine(text, item.line, item.nth, (line) => {
+    const body = ITEM.exec(line)[3];
+    const fields = body.split(/\s+/).filter((word) => [DUE, AGENT, DONE, ID, DEP, TAG].some((pattern) => word.match(pattern)));
+    const next = line.slice(0, line.length - body.length) + [name, ...fields].join(" ");
+    return parse(next)[0]?.title === name ? next : line;
+  });
+}
+function intactBranches(text) {
+  const stack = [];
+  let closed = Infinity;
+  for (const line of text.split(`
+`)) {
+    if (!line.trim())
+      continue;
+    const depth = /^\s*/.exec(line)[0].length;
+    if (!ITEM.test(line)) {
+      while (stack.length && stack.at(-1) >= depth)
+        closed = Math.min(closed, stack.pop());
+      continue;
+    }
+    if (depth > closed)
+      return false;
+    closed = Infinity;
+    while (stack.length && stack.at(-1) >= depth)
+      stack.pop();
+    if (depth !== stack.length * 2 || line.slice(0, depth).includes("\t"))
+      return false;
+    stack.push(depth);
+  }
+  return true;
+}
 // ../mods/docket/bin/actions.js
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -966,6 +1175,18 @@ var mod_default = {
         name: "项目进展 / Project progress"
       },
       words: "todo project progress dependencies 待办 事项 项目 进展 依赖"
+    },
+    {
+      title: "事项树实验 / Task tree experiment",
+      command: "tab.new",
+      args: {
+        mod: "docket",
+        props: {
+          view: "tree"
+        },
+        name: "事项树实验 / Task tree experiment"
+      },
+      words: "todo tree mind map outline split tasks 子事项 脑图 树状 拆分 整理"
     }
   ]
 };
@@ -1248,6 +1469,8 @@ export {
   unmetDeps,
   unflag,
   ui,
+  treeShape,
+  treeContext,
   toggle,
   timeline,
   threadHeading,
@@ -1264,6 +1487,7 @@ export {
   resolveComments,
   resolveComment,
   resolveAttachmentDir,
+  renameItem,
   remove,
   readJson,
   reach,
@@ -1276,6 +1500,8 @@ export {
   parseFile,
   parse,
   neededIds,
+  moveItem,
+  moveBranch,
   localTag,
   loadItems,
   loadConfig,
@@ -1288,6 +1514,7 @@ export {
   keyOf,
   itemViews,
   isDue,
+  intactBranches,
   findItem,
   expandHome,
   effectiveStates,
@@ -1308,6 +1535,7 @@ export {
   answerDecision,
   addPromptLine,
   addComment,
+  addChild,
   add,
   acceptSnapshot,
   acceptMany,

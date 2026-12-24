@@ -645,10 +645,10 @@ test("归档位于自定义目录的项目子目录，cleanup dry-run 从相同�
 });
 
 async function testPanel(host = {}, ui = {}) {
-  mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null, ...ui }));
+  mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null, PathBuilder: null, ...ui }));
   mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null, ScrollHandle: null, ...ui }));
   mock.module("herdr", () => ({
-    theme: null, appHome: null, window: null, knownAgents: null, readTextFile: null, writeTextFile: null,
+    theme: null, appHome: null, window: null, settings: () => ({ zoom: 1 }), knownAgents: null, readTextFile: null, writeTextFile: null,
     watchFolder: null, checking: () => false, notify: null, setBadge: null, props: null, closeOverlay: null,
     shared: null, setShared: null, focused: null, spaces: null, agents: null, run: null, hc: null,
     exec: (program, args, { cwd }) => {
@@ -1071,4 +1071,184 @@ test("侧栏一次渲染只解析一次事项，确认态仍按“项目”页�
   reads = 0;
   panel.renderPanel(theme);
   expect(reads).toBe(1);
+});
+
+// 在现有面板上驱动 GPUI 事件回调，坐标与真实的画布缩放一致。
+async function mapPanel(text, host = {}) {
+  const handlers = new Map();
+  function make() {
+    const events = {};
+    const el = new Proxy({}, { get: (_, k) => (...args) => {
+      if (k === "id") handlers.set(args[0], events);
+      if (k === "when" && args[0]) args[1](el);
+      if (String(k).startsWith("on_")) events[k] = args.at(-1);
+      return el;
+    } });
+    return el;
+  }
+  const oldWindow = globalThis.window;
+  globalThis.window = { paint_path: make };
+  const panel = await testPanel({ ...fakeHost, ...host, settings: () => ({ zoom: 1.25 }) },
+    { div: make, h_flex: make, v_flex: make, PathBuilder: { stroke: make }, Input: { new: make } });
+  let value = "";
+  panel.treeInput = { value: () => value, set_value: t => { value = t; }, focus() {}, set_selected_range() {} };
+  panel.treeFocus = { focus() {} };
+  panel.files = new Map([["_inbox.md", text]]);
+  panel.setLanguage("zh");
+  const { renderTree, addTreeTask } = await import("../tree.js");
+  const cx = { notify() {}, stop_propagation() {}, spawn: fn => { panel.writing = fn(cx); } };
+  const render = () => { handlers.clear(); renderTree(panel); };
+  const fire = (id, event = "on_click", e = {}) => handlers.get("map-" + id)[event](e, cx);
+  const pointer = (i, event, count = 1) => {
+    const { layout, camera, w, h } = panel.treeMap;
+    const n = layout.nodes.find(n => n.i === i);
+    const x = (n.x + n.width / 2) * camera.z + w / 2 + camera.x;
+    const y = (n.y + n.height / 2) * camera.z + h / 2 + camera.y;
+    fire("canvas", event, { local_position: { x: x * 1.25, y: y * 1.25 }, click_count: count, pressed_button: "left" });
+  };
+  render();
+  return { panel, render, fire, pointer, submit: () => addTreeTask(panel, cx),
+    restore: () => { if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; } };
+}
+
+test("练习图的拖放、折叠、改名、Tab 拆分与缩放不写入项目", async () => {
+  const { panel, render, fire, pointer, submit, restore } = await mapPanel("");
+  try {
+    panel.edit = () => { throw Error("practice wrote to disk"); };
+    expect(panel.treeMap.file).toBeNull();
+    fire("fold-0", "on_mouse_down");
+    render();
+    expect(panel.treeMap.layout.nodes.some(n => n.i === 1)).toBe(false);
+    fire("fold-0", "on_mouse_down");
+    render();
+    pointer(1, "on_mouse_down");
+    render();
+    pointer(4, "on_window_mouse_move");
+    render();
+    pointer(4, "on_window_mouse_up");
+    render();
+    expect(panel.treeMap.items[panel.treeMap.selected].parent).toBe("需求分析");
+    pointer(panel.treeMap.selected, "on_mouse_down", 2);
+    panel.treeInput.set_value("试用");
+    submit();
+    render();
+    expect(panel.treeMap.items[panel.treeMap.selected].title).toBe("试用");
+    fire("canvas", "on_key_down", { key: "tab", modifiers: {} });
+    panel.treeInput.set_value("复查");
+    submit();
+    render();
+    expect(panel.treeMap.items[panel.treeMap.selected]).toMatchObject({ parent: "试用", title: "复查" });
+    const z = panel.treeMap.camera.z;
+    fire("canvas", "on_pinch", { delta: 0.1 });
+    expect(panel.treeMap.camera.z).toBeGreaterThan(z);
+    fire("projects");
+    render();
+    fire("file-1");
+    render();
+    expect(panel.treeMap.items).toHaveLength(0);
+    expect(panel.files.get("_inbox.md")).toBe("");
+  } finally { restore(); }
+});
+
+test("Agent 修改同名事项后取消陈旧拖动和写入，保留未提交的输入", async () => {
+  const text = "- [ ] A\n  - [ ] 重名\n- [ ] B\n  - [ ] 重名\n";
+  const { panel, render, fire, pointer, submit, restore } = await mapPanel(text);
+  try {
+    const changed = "- [ ] Agent\n  - [ ] 重名\n" + text;
+    let pending;
+    panel.edit = (_cx, file, apply, saved, unchanged) => { pending = { file, apply, saved, unchanged }; };
+    pointer(1, "on_mouse_down");
+    pointer(2, "on_window_mouse_move");
+    panel.files.set(panel.treeMap.file, changed);
+    const parseFile = panel.fileItems.bind(panel);
+    panel.fileItems = () => { throw Error("interrupted"); };
+    expect(render).toThrow("interrupted");
+    expect(panel.treeMap.text).toBe(text);
+    panel.fileItems = parseFile;
+    render();
+    expect(panel.treeMap.items).toHaveLength(6);
+    pointer(3, "on_window_mouse_up");
+    expect(pending).toBeUndefined();
+    pointer(3, "on_mouse_down");
+    pointer(4, "on_window_mouse_move");
+    pointer(4, "on_window_mouse_up");
+    expect(pending.file).toBe("_inbox.md");
+    expect(pending.apply(changed)).not.toBe(changed);
+    expect(pending.apply(text)).toBe(text);
+    pending.unchanged({ notify() {} });
+    expect(panel.treeMap.notice).toBe(panel.ui.mapBusy);
+    fire("new");
+    panel.treeInput.set_value("草稿");
+    submit();
+    const written = pending.apply(changed);
+    panel.treeInput.set_value("继续输入");
+    panel.files.set(panel.treeMap.file, written);
+    pending.saved({ notify() {} });
+    render();
+    expect(panel.treeInput.value()).toBe("继续输入");
+    pending = null;
+    submit();
+    expect(pending).toBeNull();
+    fire("cancel");
+    panel.files.delete(panel.treeMap.file);
+    render();
+    fire("new");
+    expect(panel.treeMap.draft).toBeFalsy();
+    expect(panel.treeMap.notice).toBe(panel.ui.mapMissing);
+  } finally { restore(); }
+});
+
+test("脑图与 Agent 共用同一份文件，落盘前有更新时重读并放弃旧操作", async () => {
+  const text = "- [ ] 原计划\n  - [ ] 任务 agent:worker\n    > 备注\n- [ ] 新计划\n";
+  const file = "_inbox.md", dir = join(data, "todo"), path = join(dir, file);
+  writeFileSync(path, text);
+  const { panel, render, pointer, submit, restore } = await mapPanel(text, {
+    readTextFile: name => read(name),
+    writeTextFile: (name, next, expected) => {
+      if (read(name) !== expected) throw Error("changed");
+      writeFileSync(name, next);
+    },
+  });
+  try {
+    panel.config = { todoDir: dir };
+    panel.readConfig = () => ({ files: [file] });
+    pointer(1, "on_mouse_down");
+    pointer(2, "on_window_mouse_move");
+    pointer(2, "on_window_mouse_up");
+    await panel.writing;
+    render();
+    expect(read(path)).toBe("- [ ] 原计划\n- [ ] 新计划\n  - [ ] 任务 agent:worker\n    > 备注\n");
+    expect(panel.treeMap.items[panel.treeMap.selected].parent).toBe("新计划");
+    pointer(panel.treeMap.selected, "on_mouse_down", 2);
+    panel.treeInput.set_value("手动改名");
+    const changed = "- [ ] Agent 新增\n  - [ ] 任务 agent:worker\n" + read(path);
+    writeFileSync(path, changed);
+    submit();
+    await panel.writing;
+    render();
+    expect(read(path)).toBe(changed);
+    expect(panel.treeMap.items[0].title).toBe("Agent 新增");
+    expect(panel.treeMap.notice).toBe(panel.ui.mapBusy);
+    expect(panel.treeInput.value()).toBe("手动改名");
+  } finally { restore(); }
+});
+
+test("事项刷新按文件复用解析结果，原文变化和删除都立即生效", async () => {
+  const files = new Map([["a.md", "- [ ] A"], ["b.md", "- [ ] B"]]);
+  const panel = await testPanel({ readTextFile: path => files.get(path.slice(1)) ?? null });
+  panel.config = { todoDir: "" };
+  const readFiles = () => panel.load({ notify() {} }, ["a.md", "b.md"]);
+  await readFiles();
+  const [a, b] = panel.items();
+  files.set("b.md", "- [x] B");
+  await readFiles();
+  expect(panel.items()[0]).toBe(a);
+  expect(panel.items()[1]).not.toBe(b);
+  expect(panel.items()[1].done).toBe(true);
+  panel.files.set("a.md", "- [ ] A2");
+  expect(panel.items()[0].title).toBe("A2");
+  files.delete("b.md");
+  await readFiles();
+  expect(panel.items().map(i => i.title)).toEqual(["A"]);
+  expect(panel.parsed.has("b.md")).toBe(false);
 });
