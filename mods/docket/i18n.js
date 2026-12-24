@@ -37,7 +37,7 @@ export const localTag = (word, lang) => protocol[lang].tags[tagKeys.get(word)] ?
 
 function promptHeading(lang, kind, date, role) {
   const p = protocol[lang];
-  const meta = role ? date + p.comma + p.roles[role] : date;
+  const meta = role ? date + p.comma + (p.roles[role] ?? role) : date;
   return p.kinds[kind] + p.open + meta + p.close;
 }
 
@@ -316,6 +316,11 @@ export const ui = {
     subtasks: (n, total) => `子事项（${n}/${total} 完成）`,
     mustReview: (tag) => `只有未完成且带 #${tag} 的事项可以通过或打回`,
     mustConfirm: (tag) => `只有带 #${tag} 的事项可以确认`,
+    selfReview: (cmd, reason) => `${cmd === "accept" ? "自主验收通过" : "自主确认可推进"}。${reason}`,
+    selfReviewReason: "自主处理须记录负责会话和验证依据",
+    selfReviewHeld: "事项仍待确认或待用户拍板，请先处理保留的人工决定",
+    selfReviewChildren: "仍有未完成子事项，不能自主验收父事项",
+    selfReviewDeps: "仍有未完成或缺失的前置依赖，不能自主验收",
     mustDecide: (tag) => `这条不带 #${tag}`,
     dispatchHeld: (tag) => `这条带 #${tag}，用户确认（去掉标签）之后才能派发`,
     roleMissing: (space, role) => `${space} 没有在岗的 ${role} 会话${role === "liaison" ? "，请用 start-liaison 启动联络员" : ""}`,
@@ -504,6 +509,11 @@ export const ui = {
     subtasks: (n, total) => `Subtasks (${n}/${total} done)`,
     mustReview: (tag) => `Only open tasks tagged #${tag} can be accepted or sent back`,
     mustConfirm: (tag) => `Only tasks tagged #${tag} can be confirmed`,
+    selfReview: (cmd, reason) => `${cmd === "accept" ? "Accepted by the responsible session" : "Confirmed by the responsible session"}. ${reason}`,
+    selfReviewReason: "Self-review requires the responsible session and verification evidence",
+    selfReviewHeld: "Resolve the pending approval or user decision before self-review",
+    selfReviewChildren: "Complete child tasks before accepting their parent",
+    selfReviewDeps: "Complete missing or open prerequisites before self-acceptance",
     mustDecide: (tag) => `This task does not have #${tag}`,
     dispatchHeld: (tag) => `This task has #${tag}. The user must confirm it before dispatch.`,
     roleMissing: (space, role) => `No active ${role} in ${space}.${role === "liaison" ? " Use start-liaison to start one." : ""}`,
@@ -513,7 +523,7 @@ export const ui = {
   },
 };
 
-export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null, context = null) {
+export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null, context = null, review = null) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
   const zh = lang === "zh", separator = zh ? "。" : ". ";
   const instructions = item.prompt.split("\n").filter(line => !threadEntry(line)).join("\n");
@@ -544,6 +554,13 @@ export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTo
       ? `执行前先重读项目文件并用 hc ls 核对已有子事项及其负责会话。已有对应子事项就交由该子事项推进，保留原负责人；会话 working 时只跟进和核实进展，不重复派发。需要续推且会话可用时，用 ${childDispatchCommand} "<子事项整行原文>" --space ${childSpace} --to "<原负责会话>"；已绑定但失效时按既有续办或交接规则处理。没有对应子事项时，小范围工作可自行完成，可独立交付的完整任务先写成缩进子事项，写清范围、执行要求与验收条件，再继续派发。仅对未绑定、依赖满足且获准推进的子事项，用 ${childDispatchCommand} "<子事项整行原文>" --space ${childSpace} --agent "<key>" 新建子会话。同名行用从零起算的 --nth N 区分。保留审批、暂停和用户验收约束，不重复拆项或抢做已有子任务。各层负责会话均按此规则推进，新会话按事项层级挂到最近的负责会话下面，只向直接上级汇报。`
       : `Before execution, reread the project file and check existing child tasks and their sessions with hc ls. Delegate matching work to the existing child task and preserve its owner. While its session is working, only follow up and verify progress, without dispatching it again. To continue in an available session, use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --to "<original session>". For an ended bound session, follow the existing continuation or handover rules. Without a matching child task, do small scoped work yourself. First record an independently deliverable task as an indented child with scope, instructions and acceptance criteria, then dispatch it. Only for an unassigned child whose dependencies and approvals allow it, use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --agent "<key>" to start a child session. Distinguish identical lines with zero-based --nth N. Preserve approvals, holds and user acceptance. Do not duplicate child tasks or take over their assigned work. Owners at every level follow these rules. Each new session is attached to its nearest responsible ancestor and reports only to that direct parent. `
     : lang === "zh" ? "不要启动其他 agent；" : "Do not start other agents. ";
+  const reviewRule = review ? lang === "zh"
+    ? `常规且已授权范围内的事项由负责会话按验收条件自行确认和验收，记录检查证据，无需默认等待用户点击。缺少授权的对外写入、发布部署、付费、破坏性操作、硬件或远端写入、明显扩大范围，以及用户偏好或明确要求亲自确认的事项仍交用户决定。已有授权不重复确认，暂停和明确保留的人工决定不变。例行事项误挂 #${approval} 时，可用 ${review.command} confirm "<事项当前整行>" --space ${review.space} --reason "<授权范围与判断依据>"。验证完成后用 ${review.command} accept "<事项当前整行>" --space ${review.space} --reason "<验收证据与结论>" 自主验收，可处理未标 #${acceptance} 的常规事项。同名行加 --nth N。命令只写文件，不冒充用户确认或发送通知，之后按原直接上级汇报。保留 agent:，不得自行清除 #${intervention} 或替用户作决定。未完成子事项、依赖或实际验收条件时不勾选。`
+    : `The responsible session confirms and accepts routine work within existing authorization against its acceptance criteria, recording verification evidence without requiring a user click by default. Missing authorization for external writes, publishing, deployment, spending, destructive actions, hardware or remote writes, scope expansion, user preferences and explicitly requested personal approval still require the user. Do not ask again for authorization already granted. Preserve holds and reserved human decisions. For a routine task unnecessarily tagged #${approval}, use ${review.command} confirm "<current full item line>" --space ${review.space} --reason "<authorization and decision basis>". After verification, use ${review.command} accept "<current full item line>" --space ${review.space} --reason "<acceptance evidence and outcome>". Routine tasks need no #${acceptance} tag. Add --nth N for identical lines. These commands only write the file, without claiming user approval or notifying anyone. Then report to the original direct parent. Preserve agent: and never clear #${intervention} or make a reserved user decision. Leave tasks open while child tasks, prerequisites or acceptance criteria remain incomplete. `
+    : lang === "zh" ? `不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。` : `Do not change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.`;
+  const reviewHost = reportHost && review ? lang === "zh"
+    ? `自主处理命令须在派发主机 ${reportHost} 上执行。无法访问时保留验收结论，交直接上级代写，不在远端使用主机本地路径。`
+    : `Run self-review commands on the dispatch host ${reportHost}. If unavailable, keep the outcome for the direct parent to record. Do not use host-local paths on the remote machine. ` : "";
   if (lang === "zh") return [
     to ? "接下来请推进这条 todo 事项：" : "", body, `（这是 todo 事项「${item.title}」。`,
     reportTool ? `完成、卡住或需要用户拍板时，用 ${reportTool} 工具汇报「<事项标题>：<一句话结论或问题>」。` :
@@ -551,7 +568,7 @@ export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTo
     !reportTool && reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
     "只向此次指定的直接上级汇报，不抄送或越级。上级需要人处理或离线时，保留汇报等待其可用。收到子事项汇报后，先核实并更新事项，由你自行决定是否向自己的直接上级汇总上报，不自动转发。未指定上级时向用户汇总。",
     attachCommand ? `如需附图，${reportHost ? `在派发主机 ${reportHost} 上` : ""}运行 ${attachCommand}。` : "",
-    childDispatch, `不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`,
+    childDispatch, reviewHost, reviewRule, "）",
   ].join("");
   return [
     to ? "Continue this task. " : "", body, ` (Task: “${item.title}”. `,
@@ -560,6 +577,6 @@ export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTo
     !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
     "Report only to your assigned direct parent, without copying or bypassing it. If it is waiting for a person or offline, keep the report until it is available. Verify child reports and update the task, then decide whether to summarize them to your own direct parent. Do not forward them automatically. With no assigned parent, summarize to the user. ",
     attachCommand ? `To attach an image, run ${attachCommand}${reportHost ? ` on the dispatch host ${reportHost}` : ""}. ` : "",
-    childDispatch + `Do not change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`,
+    childDispatch + reviewHost + reviewRule + ")",
   ].join("");
 }

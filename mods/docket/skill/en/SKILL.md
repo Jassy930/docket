@@ -35,7 +35,9 @@ Before execution, owners at every level check existing child tasks and their ses
 
 Each session reports only to its direct parent. Verify child reports and update the task, then decide whether to summarize them one level up. Do not forward automatically or bypass the parent. Keep reports while the parent is unavailable and retry later. With no parent, summarize to the user.
 
-After user acceptance, the owner rereads the checked item, wraps up its work and checks dependent tasks as described in `{{SKILL_DIR}}/roles/leader.md`. For hc, first run `hc --skill`.
+The responsible session confirms, verifies and accepts routine work within existing authorization against the original criteria, recording evidence and its decision basis. Reserve `{{TAG_approval}}` and `{{TAG_acceptance}}` for work that genuinely needs the user. Reassess existing waiting tasks individually against their original instructions. Do not accept them in bulk. Missing authorization for external writes, publishing, deployment, spending, destructive actions, hardware or remote writes and scope expansion, user preferences and explicitly reserved personal acceptance still require the user. Preserve holds, open child tasks and dependencies. Offline checks do not establish hardware acceptance.
+
+Follow “Confirmation and dispatch” and “Acceptance and cleanup” in `{{SKILL_DIR}}/roles/leader.md`. Use `item.js confirm|accept ... --reason "<verification and decision basis>"` to write the file and record the actual reporter without claiming user approval. Reread accepted tasks, wrap up and check dependent tasks. For hc, first run `hc --skill`.
 
 ## Choosing an agent
 

@@ -590,6 +590,8 @@ test("setup renders both vocabularies and reports missing, outdated and matching
       expect(guide).toContain("--to");
       expect(guide).toContain("--agent");
       expect(guide).toContain(lang === "zh" ? "审批、暂停和用户验收" : "approvals, holds and user acceptance");
+      expect(guide).toContain("--reason");
+      expect(guide).toContain(lang === "zh" ? "授权范围" : "existing authorization");
     }
     expect(first[3]).toContain("library");
     expect(status().skill).toEqual({ modVersion: manifest.version, renderedVersion: manifest.version, matches: true });
@@ -888,6 +890,100 @@ test("English CLI events write readable threads and wake the owner in English", 
   expect(sent.map((e) => e.message.split("“")[0])).toEqual([
     "The user confirmed ", "The user commented on ", "The user decided on ", "The user sent back ", "The user accepted ",
   ]);
+});
+
+test.each(["zh", "en"])("%s 负责会话自主确认和验收记录依据，不发送用户事件或误改同名事项", lang => {
+  save("config.json", { lang });
+  env.HC_TERMINAL_ID = "sample-worker";
+  const { approval, acceptance } = protocol[lang].tags;
+  const path = join(data, "todo/demo.md"), other = join(data, "todo/other.md");
+  const line = `- [ ] Task agent:sample-worker id:demo-task #${approval} #keep`;
+  writeFileSync(path, line + "\n  Existing detail\n  > Instructions\n");
+  writeFileSync(other, line + "\n");
+  expect(cli("item", "confirm", line, "--space", "demo", "--reason", "Already authorized").code).toBe(0);
+  let [it] = parse(read(path));
+  expect(it.done).toBe(false);
+  expect(it.flags).toEqual([]);
+  expect(it.agent).toBe("sample-worker");
+  expect(it.thread).toHaveLength(1);
+  expect(it.thread[0].meta).toEndWith("，sample-worker");
+  expect(it.thread[0].text).toContain("Already authorized");
+  expect(it.status.text).toContain("Already authorized");
+  expect(cli("item", "accept", it.line, "--space", "demo", "--reason", "Verified offline\nchecks").code).toBe(0);
+  [it] = parse(read(path));
+  expect(it.done).toBe(true);
+  expect(it.doneAt).toBe(ymd(new Date()));
+  expect(it.flags).toEqual([]);
+  expect(it.tags).toContain("keep");
+  expect(it.detail).toBe("Existing detail");
+  expect(it.prompt).toContain("Instructions");
+  expect(it.thread).toHaveLength(2);
+  expect(it.thread[1].text).toContain("Verified offline checks");
+  expect(read(other)).toBe(line + "\n");
+  expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
+  const done = read(path);
+  expect(cli("item", "accept", it.line, "--space", "demo", "--reason", "Again").code).toBe(1);
+  expect(read(path)).toBe(done);
+
+  const duplicate = `  - [ ] Child #${acceptance}`;
+  const text = ["- [ ] Parent", duplicate, duplicate, "    Existing child detail", "- [ ] Other", ""].join("\n");
+  writeFileSync(path, text);
+  expect(cli("item", "accept", duplicate, "--space", "demo", "--nth", "1", "--reason", "Verified child").code).toBe(0);
+  const [parent, first, second, unrelated] = parse(read(path));
+  expect(parent.done).toBe(false);
+  expect(first.line).toBe(duplicate);
+  expect(first.status).toBeNull();
+  expect(second.done).toBe(true);
+  expect(second.detail).toBe("Existing child detail");
+  expect(second.thread[0].text).toContain("Verified child");
+  expect(unrelated.line).toBe("- [ ] Other");
+});
+
+test("自主验收保留人工决定、未完子事项和依赖，普通用户操作仍按原标签校验", () => {
+  const path = join(data, "todo/demo.md");
+  for (const [cmd, text] of [
+    ["accept", "- [ ] Task #待确认 #待验收"],
+    ["accept", "- [ ] Task #介入 #待验收"],
+    ["confirm", "- [ ] Task #待确认 #介入"],
+    ["confirm", "- [x] Task #待确认"],
+    ["accept", "- [ ] Task\n  - [ ] Child"],
+    ["accept", "- [ ] Task\n  - [x] Child\n    - [ ] Grandchild"],
+    ["accept", "- [ ] Task dep:missing"],
+    ["accept", "- [ ] Task dep:other\n- [ ] Prerequisite id:other"],
+  ]) {
+    writeFileSync(path, text);
+    expect(cli("item", cmd, text.split("\n")[0], "--reason", "Evidence").code).toBe(1);
+    expect(read(path)).toBe(text);
+  }
+  const text = "- [ ] Task dep:other\n  - [x] Child\n- [x] Prerequisite id:other\n";
+  writeFileSync(path, text);
+  expect(cli("item", "accept", "- [ ] Task dep:other", "--reason", "All verified").code).toBe(0);
+  expect(parse(read(path))[0].done).toBe(true);
+  writeFileSync(path, "- [ ] Task\n");
+  expect(cli("item", "accept", "- [ ] Task").code).toBe(1);
+  for (const args of [
+    ["accept", "- [ ] Task", "--reason"],
+    ["accept", "- [ ] Task", "--reason", " "],
+    ["status", "- [ ] Task", "Status", "--reason", "Evidence"],
+    ["comment", "- [ ] Task", "Text", "--reason", "Evidence"],
+  ]) expect(cli("item", ...args).code).toBe(1);
+  expect(read(path)).toBe("- [ ] Task\n");
+});
+
+test("分类协调事项按同源导图检查成员，平铺成员完成后才能自主验收", () => {
+  const path = join(data, "todo/demo.md");
+  const owner = "- [ ] Coordinate id:docket-owner:demo.md//Section agent:sample-owner";
+  const text = [owner, "- [ ] Flat member id:demo-member", "- [ ] Unrelated id:demo-other", ""].join("\n");
+  save("config.json", { overviewGroups: { "demo.md": { title: "Demo", sections: [{ path: ["Section"], ids: ["demo-member"] }] } } });
+  writeFileSync(path, text);
+  expect(cli("item", "accept", owner, "--reason", "Verified").code).toBe(1);
+  expect(read(path)).toBe(text);
+  writeFileSync(path, text.replace("- [ ] Flat member", "- [x] Flat member"));
+  expect(cli("item", "accept", owner, "--reason", "Members verified").code).toBe(0);
+  const [coordinator, member, unrelated] = parse(read(path));
+  expect(coordinator.done).toBe(true);
+  expect(member.done).toBe(true);
+  expect(unrelated.done).toBe(false);
 });
 
 test("“全部通过”确认态：超时、离开项目页、分组消失或无候选时取消，确认按首击快照执行并只发一条汇总", async () => {

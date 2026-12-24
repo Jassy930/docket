@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tags, protocol, promptLine, attachmentLine, ui } from "../i18n.js";
 import { addComment, addPromptLine, parse, parseFile, projectFile, resolveComments, setAgent, setStatus, toggle, unflag, unmetDeps } from "../todo.js";
+import { taskContext } from "../map-source.js";
 import manifest from "../mod.json" with { type: "json" };
 import { expandHome, resolveDataHome } from "./data-home.js";
 
@@ -62,19 +63,29 @@ export function findItem(items, line, nth = 0, space, lang = language()) {
   throw Error(ui[lang].lineMissing + (sameLine.length ? " (" + projects(sameLine) + ", --nth)" : ""));
 }
 
-export function checkAction(cmd, it, lang = "zh") {
-  if ((cmd === "accept" || cmd === "reject") && (it.done || !it.flags.includes(tags.acceptance)))
+export function checkAction(cmd, it, lang = "zh", selfReview = false) {
+  if (selfReview && it.done) throw new Error(ui[lang].alreadyDone);
+  if (selfReview && (it.flags.includes(tags.intervention) || cmd === "accept" && it.flags.includes(tags.approval)))
+    throw new Error(ui[lang].selfReviewHeld);
+  if ((cmd === "accept" && !selfReview || cmd === "reject") && (it.done || !it.flags.includes(tags.acceptance)))
     throw new Error(ui[lang].mustReview(protocol[lang].tags.acceptance));
   if (cmd === "confirm" && !it.flags.includes(tags.approval)) throw new Error(ui[lang].mustConfirm(protocol[lang].tags.approval));
 }
 
-export async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
+export async function writeItem({ todoDir, lang, overviewGroups }, selected, cmd, note, date) {
+  const selfReview = (cmd === "accept" || cmd === "confirm") && note && typeof note === "object";
+  if (selfReview && (typeof note.reason !== "string" || !note.reason.trim() || typeof note.actor !== "string" || !note.actor.trim()))
+    throw new Error(ui[lang].selfReviewReason);
   const path = join(todoDir, selected.file);
   for (let i = 0; i < 3; i++) {
     const cur = await readFile(path, "utf8");
     const items = parseFile(selected.file, cur);
     const it = findItem(items, selected.line, selected.nth, null, lang);
-    checkAction(cmd, it, lang);
+    checkAction(cmd, it, lang, selfReview);
+    if (selfReview && cmd === "accept") {
+      if (taskContext(cur, it, overviewGroups).children.some(child => !child.done)) throw new Error(ui[lang].selfReviewChildren);
+      if (it.deps.length && unmetDeps(loadItems({ todoDir }), it).length) throw new Error(ui[lang].selfReviewDeps);
+    }
     const { line, nth } = it;
     let next;
     switch (cmd) {
@@ -91,6 +102,12 @@ export async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
         next = addPromptLine(cur, line, nth, promptLine(lang, "feedback", date, note));
         next = unflag(next, line, nth, tags.acceptance);
         break;
+    }
+    if (selfReview) {
+      const fresh = parseFile(it.file, next)[items.indexOf(it)];
+      const result = ui[lang].selfReview(cmd, note.reason.trim());
+      next = setStatus(next, fresh.line, fresh.nth, date, result, null, lang);
+      next = addPromptLine(next, fresh.line, fresh.nth, promptLine(lang, "report", date, result, note.actor.trim()));
     }
     if (await readFile(path, "utf8") !== cur) continue;
     await writeFile(path, next);

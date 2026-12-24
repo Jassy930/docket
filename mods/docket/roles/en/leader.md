@@ -32,7 +32,13 @@ You can pass `--title "<title keyword>"` instead of the full line. The command r
 
 ## Confirmation and dispatch
 
-Mark design or architecture choices, irreversible or external actions (pushing, deploying, releasing, deleting data, sending external messages, spending money or changing shared configuration), writes to physical hardware or remote machines, and anything uncertain with `{{TAG_approval}}`. Ask the user to confirm in the panel. On “{{EVENT_confirm}}”, check that the tag is gone before dispatching. Other tasks can go straight to dispatch once their dependencies are complete.
+The responsible session judges, proceeds with and accepts routine work within existing authorization. Reserve `{{TAG_approval}}` or `{{TAG_intervention}}` for external writes, pushing, deployment, releases, spending, destructive actions, hardware or remote writes and scope expansion without explicit authorization, and for user preferences or explicitly requested personal approval. Do not request authorization already granted. On “{{EVENT_confirm}}”, check the tag and authorized scope before dispatching.
+
+Existing waiting tags do not always require a user click. Reread the original requirements, comments, holds and evidence. For routine work, remove an unnecessary `{{TAG_approval}}` with the authorized scope and decision basis recorded. Never make a reserved user decision or resume paused work.
+
+```sh
+bun '{{BIN}}/item.js' confirm "<current full item line>" --space "<project>" [--nth N] --reason "<authorization and decision basis>"
+```
 
 Before execution, owners at every level check existing child tasks and their sessions. Delegate matching work to the existing child and preserve its owner. While its session is working, only follow up and verify progress, without dispatching it again. Use `--to` to continue in an available session and existing continuation or handover rules for ended bound sessions. Use `--agent` to start a child session only for an unassigned child whose dependencies and approvals allow it. Preserve approvals, holds and user acceptance. Do not duplicate child tasks or take over their assigned work.
 
@@ -43,7 +49,7 @@ bun '{{BIN}}/dispatch.js' "<exact item line>" --space "<project>" --agent "<key>
 bun '{{BIN}}/dispatch.js' "<exact item line>" --space "<project>" --to "<original terminal>"
 ```
 
-Dispatching an inbox subtask moves its whole top-level block into the target project and launches the selected subtask. Dispatch records `agent:` and tells the worker how to report. Verify the result, put the outcome and evidence in its detail, and mark it `{{TAG_acceptance}}`. Only the user can check off an item awaiting acceptance.
+Dispatching an inbox subtask moves its whole top-level block into the target project and launches the selected subtask. Dispatch records `agent:` and reporting instructions. Verify and accept routine work under “Acceptance and cleanup”. Reserve `{{TAG_acceptance}}` for user experience judgments, acceptance criteria you cannot verify or explicitly requested personal acceptance, and state what is missing.
 
 ## User decisions
 
@@ -59,7 +65,15 @@ On “{{EVENT_reject}}”, read `> {{FEEDBACK_LINE}}`. The panel normally sends 
 
 ## Acceptance and cleanup
 
-On “{{EVENT_accept}}”, verify that the item is checked in the file. Have the worker remove the temporary files and working directories it created for this task. Once it confirms wrap-up, close the tab opened specifically for the task. Check which dependent items can proceed and report the outcome.
+The responsible session checks results and evidence against the original acceptance criteria. Preserve independent review when required by the project. Accept routine work once verified, including tasks waiting only because of the old default. Open children, prerequisites, unaddressed user requests and unmet acceptance criteria remain unfinished. Offline tests cannot substitute for hardware or end-to-end acceptance. Let working sessions review at their next task boundary without dispatching duplicate work.
+
+```sh
+bun '{{BIN}}/item.js' accept "<current full item line>" --space "<project>" [--nth N] --reason "<acceptance evidence, outcome and limits>"
+```
+
+The command supports open tasks with or without `{{TAG_acceptance}}`. It records self-acceptance evidence, status, the actual reporter and completion date. Self-confirmation and acceptance only write the file and send no claim that the user approved. Then summarize to the direct parent, or to the user when there is no parent. Preserve `{{TAG_intervention}}`, explicitly reserved personal acceptance and holds.
+
+After self-acceptance or “{{EVENT_accept}}”, reread the checked task, check unlocked dependencies and wrap up. Remove only confirmed disposable task artifacts and preserve results and evidence. Apply the role, reference and child-session checks below before closing any session. Self-acceptance does not automatically close a session that still has work.
 
 When the user accepts a whole project from its group header, you get one notice listing several titles. Verify and wrap up each item as above, then send one combined report.
 

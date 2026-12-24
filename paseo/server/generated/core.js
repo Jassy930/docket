@@ -40,7 +40,7 @@ var tagKeys = new Map(Object.values(protocol).flatMap((p) => Object.entries(p.ta
 var localTag = (word, lang) => protocol[lang].tags[tagKeys.get(word)] ?? word;
 function promptHeading(lang, kind, date, role) {
   const p = protocol[lang];
-  const meta = role ? date + p.comma + p.roles[role] : date;
+  const meta = role ? date + p.comma + (p.roles[role] ?? role) : date;
   return p.kinds[kind] + p.open + meta + p.close;
 }
 function promptLine(lang, kind, date, text, role) {
@@ -338,6 +338,11 @@ var ui = {
     subtasks: (n, total) => `子事项（${n}/${total} 完成）`,
     mustReview: (tag) => `只有未完成且带 #${tag} 的事项可以通过或打回`,
     mustConfirm: (tag) => `只有带 #${tag} 的事项可以确认`,
+    selfReview: (cmd, reason) => `${cmd === "accept" ? "自主验收通过" : "自主确认可推进"}。${reason}`,
+    selfReviewReason: "自主处理须记录负责会话和验证依据",
+    selfReviewHeld: "事项仍待确认或待用户拍板，请先处理保留的人工决定",
+    selfReviewChildren: "仍有未完成子事项，不能自主验收父事项",
+    selfReviewDeps: "仍有未完成或缺失的前置依赖，不能自主验收",
     mustDecide: (tag) => `这条不带 #${tag}`,
     dispatchHeld: (tag) => `这条带 #${tag}，用户确认（去掉标签）之后才能派发`,
     roleMissing: (space, role) => `${space} 没有在岗的 ${role} 会话${role === "liaison" ? "，请用 start-liaison 启动联络员" : ""}`,
@@ -547,6 +552,11 @@ var ui = {
     subtasks: (n, total) => `Subtasks (${n}/${total} done)`,
     mustReview: (tag) => `Only open tasks tagged #${tag} can be accepted or sent back`,
     mustConfirm: (tag) => `Only tasks tagged #${tag} can be confirmed`,
+    selfReview: (cmd, reason) => `${cmd === "accept" ? "Accepted by the responsible session" : "Confirmed by the responsible session"}. ${reason}`,
+    selfReviewReason: "Self-review requires the responsible session and verification evidence",
+    selfReviewHeld: "Resolve the pending approval or user decision before self-review",
+    selfReviewChildren: "Complete child tasks before accepting their parent",
+    selfReviewDeps: "Complete missing or open prerequisites before self-acceptance",
     mustDecide: (tag) => `This task does not have #${tag}`,
     dispatchHeld: (tag) => `This task has #${tag}. The user must confirm it before dispatch.`,
     roleMissing: (space, role) => `No active ${role} in ${space}.${role === "liaison" ? " Use start-liaison to start one." : ""}`,
@@ -555,7 +565,7 @@ var ui = {
     askLiaison: (title, script, token, guide) => `A decision is needed on “${title}”. Run bun "${script}" list --space "${token}" to review the item. ${guideSection("en", guide, "Pending decisions")}`
   }
 };
-function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null, context = null) {
+function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, attachCommand, childDispatchCommand = null, childSpace = null, context = null, review = null) {
   const { approval, intervention, acceptance } = protocol[lang].tags;
   const zh = lang === "zh", separator = zh ? "。" : ". ";
   const instructions = item.prompt.split(`
@@ -594,6 +604,8 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, att
     context?.children.length && (zh ? "下级事项（仅限本项目，保留负责人、审批和暂停约束）" : "Child tasks (same project only, preserve owners, approvals and holds) ") + context.children.map((it) => [it.line.trim(), status(it)].filter(Boolean).join(" · ")).join(separator)
   ].filter(Boolean).join(separator).replace(/\s*\n\s*/g, " ");
   const childDispatch = childDispatchCommand && childSpace ? lang === "zh" ? `执行前先重读项目文件并用 hc ls 核对已有子事项及其负责会话。已有对应子事项就交由该子事项推进，保留原负责人；会话 working 时只跟进和核实进展，不重复派发。需要续推且会话可用时，用 ${childDispatchCommand} "<子事项整行原文>" --space ${childSpace} --to "<原负责会话>"；已绑定但失效时按既有续办或交接规则处理。没有对应子事项时，小范围工作可自行完成，可独立交付的完整任务先写成缩进子事项，写清范围、执行要求与验收条件，再继续派发。仅对未绑定、依赖满足且获准推进的子事项，用 ${childDispatchCommand} "<子事项整行原文>" --space ${childSpace} --agent "<key>" 新建子会话。同名行用从零起算的 --nth N 区分。保留审批、暂停和用户验收约束，不重复拆项或抢做已有子任务。各层负责会话均按此规则推进，新会话按事项层级挂到最近的负责会话下面，只向直接上级汇报。` : `Before execution, reread the project file and check existing child tasks and their sessions with hc ls. Delegate matching work to the existing child task and preserve its owner. While its session is working, only follow up and verify progress, without dispatching it again. To continue in an available session, use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --to "<original session>". For an ended bound session, follow the existing continuation or handover rules. Without a matching child task, do small scoped work yourself. First record an independently deliverable task as an indented child with scope, instructions and acceptance criteria, then dispatch it. Only for an unassigned child whose dependencies and approvals allow it, use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --agent "<key>" to start a child session. Distinguish identical lines with zero-based --nth N. Preserve approvals, holds and user acceptance. Do not duplicate child tasks or take over their assigned work. Owners at every level follow these rules. Each new session is attached to its nearest responsible ancestor and reports only to that direct parent. ` : lang === "zh" ? "不要启动其他 agent；" : "Do not start other agents. ";
+  const reviewRule = review ? lang === "zh" ? `常规且已授权范围内的事项由负责会话按验收条件自行确认和验收，记录检查证据，无需默认等待用户点击。缺少授权的对外写入、发布部署、付费、破坏性操作、硬件或远端写入、明显扩大范围，以及用户偏好或明确要求亲自确认的事项仍交用户决定。已有授权不重复确认，暂停和明确保留的人工决定不变。例行事项误挂 #${approval} 时，可用 ${review.command} confirm "<事项当前整行>" --space ${review.space} --reason "<授权范围与判断依据>"。验证完成后用 ${review.command} accept "<事项当前整行>" --space ${review.space} --reason "<验收证据与结论>" 自主验收，可处理未标 #${acceptance} 的常规事项。同名行加 --nth N。命令只写文件，不冒充用户确认或发送通知，之后按原直接上级汇报。保留 agent:，不得自行清除 #${intervention} 或替用户作决定。未完成子事项、依赖或实际验收条件时不勾选。` : `The responsible session confirms and accepts routine work within existing authorization against its acceptance criteria, recording verification evidence without requiring a user click by default. Missing authorization for external writes, publishing, deployment, spending, destructive actions, hardware or remote writes, scope expansion, user preferences and explicitly requested personal approval still require the user. Do not ask again for authorization already granted. Preserve holds and reserved human decisions. For a routine task unnecessarily tagged #${approval}, use ${review.command} confirm "<current full item line>" --space ${review.space} --reason "<authorization and decision basis>". After verification, use ${review.command} accept "<current full item line>" --space ${review.space} --reason "<acceptance evidence and outcome>". Routine tasks need no #${acceptance} tag. Add --nth N for identical lines. These commands only write the file, without claiming user approval or notifying anyone. Then report to the original direct parent. Preserve agent: and never clear #${intervention} or make a reserved user decision. Leave tasks open while child tasks, prerequisites or acceptance criteria remain incomplete. ` : lang === "zh" ? `不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。` : `Do not change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.`;
+  const reviewHost = reportHost && review ? lang === "zh" ? `自主处理命令须在派发主机 ${reportHost} 上执行。无法访问时保留验收结论，交直接上级代写，不在远端使用主机本地路径。` : `Run self-review commands on the dispatch host ${reportHost}. If unavailable, keep the outcome for the direct parent to record. Do not use host-local paths on the remote machine. ` : "";
   if (lang === "zh")
     return [
       to ? "接下来请推进这条 todo 事项：" : "",
@@ -604,7 +616,9 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, att
       "只向此次指定的直接上级汇报，不抄送或越级。上级需要人处理或离线时，保留汇报等待其可用。收到子事项汇报后，先核实并更新事项，由你自行决定是否向自己的直接上级汇总上报，不自动转发。未指定上级时向用户汇总。",
       attachCommand ? `如需附图，${reportHost ? `在派发主机 ${reportHost} 上` : ""}运行 ${attachCommand}。` : "",
       childDispatch,
-      `不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`
+      reviewHost,
+      reviewRule,
+      "）"
     ].join("");
   return [
     to ? "Continue this task. " : "",
@@ -614,7 +628,7 @@ function dispatchTask(lang, item, to, reportCommand, reportHost, reportTool, att
     !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
     "Report only to your assigned direct parent, without copying or bypassing it. If it is waiting for a person or offline, keep the report until it is available. Verify child reports and update the task, then decide whether to summarize them to your own direct parent. Do not forward them automatically. With no assigned parent, summarize to the user. ",
     attachCommand ? `To attach an image, run ${attachCommand}${reportHost ? ` on the dispatch host ${reportHost}` : ""}. ` : "",
-    childDispatch + `Do not change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`
+    childDispatch + reviewHost + reviewRule + ")"
   ].join("");
 }
 
@@ -1240,6 +1254,113 @@ function intactBranches(text) {
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join as join2, resolve as resolve2 } from "node:path";
+
+// ../mods/docket/map-source.js
+function matches(rule, item) {
+  if (!item.id)
+    return rule.titles?.includes(item.title);
+  return rule.ids?.some((id) => id.endsWith("*") ? item.id.startsWith(id.slice(0, -1)) : item.id === id);
+}
+var ownerId = (file, under, path) => "docket-owner:" + [file, under ?? "", ...path].map(encodeURIComponent).join("/");
+function classify(file, items, rules) {
+  const owners2 = new Map([[ownerId(file, null, []), null]]);
+  for (const rule of rules) {
+    for (let i = 1;i <= rule.path.length; i++) {
+      const path = rule.path.slice(0, i);
+      owners2.set(ownerId(file, rule.under, path), { path, under: rule.under });
+    }
+  }
+  const buckets = new Map([...rules, null].map((rule) => [rule, []]));
+  const { roots } = treeShape(items);
+  roots.forEach((start, k) => {
+    const it = items[start];
+    const rule = owners2.has(it.id) ? owners2.get(it.id) : rules.find((r) => matches(r, it));
+    if (rule && !buckets.has(rule))
+      buckets.set(rule, []);
+    buckets.get(rule ?? null).push(...items.slice(start, roots[k + 1]));
+  });
+  return buckets;
+}
+function overviewItems(source, groups = {}) {
+  const items = [], grouped = [], anchors = new Map;
+  for (const [file, text] of source) {
+    const list = parseFile(file, text), group = groups[file];
+    const title = typeof group === "string" ? group : group?.title;
+    if (!title) {
+      items.push(...list);
+      for (const it of list)
+        if (it.id)
+          anchors.set(it.id, anchors.has(it.id) ? null : it);
+      continue;
+    }
+    const root = {
+      ...parseFile(file, "- [ ] group")[0],
+      title,
+      virtual: "file",
+      id: "docket-overview:" + file,
+      ownerId: ownerId(file, null, [])
+    };
+    items.push(root);
+    grouped.push({ root, buckets: classify(file, list, group.sections ?? []) });
+  }
+  const append = (parent, children) => {
+    let i = items.indexOf(parent) + 1;
+    while (items[i]?.indent > parent.indent)
+      i++;
+    items.splice(i, 0, ...children);
+  };
+  for (const { root, buckets } of grouped) {
+    const sections = new Map;
+    for (const [rule, block] of buckets) {
+      if (!block.length)
+        continue;
+      let parent = anchors.get(rule?.under) ?? root;
+      const path = [];
+      for (const title of rule?.path ?? []) {
+        path.push(title);
+        const owner = ownerId(root.file, rule.under, path);
+        const id = "docket-overview:" + owner;
+        if (!sections.has(id)) {
+          const node = { ...root, title, id, ownerId: owner, virtual: "section", indent: parent.indent + 2 };
+          sections.set(id, node);
+          append(parent, [node]);
+        }
+        parent = sections.get(id);
+      }
+      append(parent, block.map((it) => ({ ...it, sourceIndent: it.indent, indent: it.indent + parent.indent + 2 })));
+    }
+  }
+  items.forEach((it, i) => {
+    if (!it.virtual)
+      return;
+    const { done, total } = subProgress(items, i);
+    it.done = total > 0 && done === total;
+    const owners2 = items.filter((x) => x.file === it.file && x.id === it.ownerId);
+    if (owners2.length === 1 && owners2[0].sourceIndent === 0) {
+      it.owner = owners2[0];
+      it.agent = it.owner.agent;
+    }
+  });
+  return items;
+}
+function taskContext(text, item, groups) {
+  const items = overviewItems(new Map([[item.file, text]]), groups);
+  const index = items.findIndex((x) => !x.virtual && x.line === item.line && x.nth === item.nth);
+  if (index < 0)
+    return null;
+  const owner = items.findIndex((x) => x.virtual && x.owner === items[index]);
+  const scope = owner >= 0 ? owner : index, parents = [], children = [];
+  for (let i = scope - 1, level = items[scope].indent;i >= 0 && level > 0; i--) {
+    if (items[i].indent >= level)
+      continue;
+    parents.unshift(items[i]);
+    level = items[i].indent;
+  }
+  for (let i = scope + 1;i < items.length && items[i].indent > items[scope].indent; i++)
+    if (!items[i].virtual && i !== index)
+      children.push(items[i]);
+  return { parents, children };
+}
 // ../mods/docket/mod.json
 var mod_default = {
   version: "0.3.0",
@@ -1363,27 +1484,40 @@ function loadItems(config) {
 }
 function findItem(items, line, nth = 0, space, lang = language()) {
   const sameLine = items.filter((it) => it.line === line);
-  const matches = sameLine.filter((it) => it.nth === nth && (!space || it.file === projectFile(space)));
-  if (matches.length === 1)
-    return matches[0];
+  const matches2 = sameLine.filter((it) => it.nth === nth && (!space || it.file === projectFile(space)));
+  if (matches2.length === 1)
+    return matches2[0];
   const projects = (rows) => [...new Set(rows.map((it) => it.file.slice(0, -3)))].join(", ");
-  if (matches.length > 1)
-    throw Error(ui[lang].ambiguousLine(projects(matches)));
+  if (matches2.length > 1)
+    throw Error(ui[lang].ambiguousLine(projects(matches2)));
   throw Error(ui[lang].lineMissing + (sameLine.length ? " (" + projects(sameLine) + ", --nth)" : ""));
 }
-function checkAction(cmd, it, lang = "zh") {
-  if ((cmd === "accept" || cmd === "reject") && (it.done || !it.flags.includes(tags.acceptance)))
+function checkAction(cmd, it, lang = "zh", selfReview = false) {
+  if (selfReview && it.done)
+    throw new Error(ui[lang].alreadyDone);
+  if (selfReview && (it.flags.includes(tags.intervention) || cmd === "accept" && it.flags.includes(tags.approval)))
+    throw new Error(ui[lang].selfReviewHeld);
+  if ((cmd === "accept" && !selfReview || cmd === "reject") && (it.done || !it.flags.includes(tags.acceptance)))
     throw new Error(ui[lang].mustReview(protocol[lang].tags.acceptance));
   if (cmd === "confirm" && !it.flags.includes(tags.approval))
     throw new Error(ui[lang].mustConfirm(protocol[lang].tags.approval));
 }
-async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
+async function writeItem({ todoDir, lang, overviewGroups }, selected, cmd, note, date) {
+  const selfReview = (cmd === "accept" || cmd === "confirm") && note && typeof note === "object";
+  if (selfReview && (typeof note.reason !== "string" || !note.reason.trim() || typeof note.actor !== "string" || !note.actor.trim()))
+    throw new Error(ui[lang].selfReviewReason);
   const path = join2(todoDir, selected.file);
   for (let i = 0;i < 3; i++) {
     const cur = await readFile(path, "utf8");
     const items = parseFile(selected.file, cur);
     const it = findItem(items, selected.line, selected.nth, null, lang);
-    checkAction(cmd, it, lang);
+    checkAction(cmd, it, lang, selfReview);
+    if (selfReview && cmd === "accept") {
+      if (taskContext(cur, it, overviewGroups).children.some((child) => !child.done))
+        throw new Error(ui[lang].selfReviewChildren);
+      if (it.deps.length && unmetDeps(loadItems({ todoDir }), it).length)
+        throw new Error(ui[lang].selfReviewDeps);
+    }
     const { line, nth } = it;
     let next;
     switch (cmd) {
@@ -1409,6 +1543,12 @@ async function writeItem({ todoDir, lang }, selected, cmd, note, date) {
         next = addPromptLine(cur, line, nth, promptLine(lang, "feedback", date, note));
         next = unflag(next, line, nth, tags.acceptance);
         break;
+    }
+    if (selfReview) {
+      const fresh = parseFile(it.file, next)[items.indexOf(it)];
+      const result = ui[lang].selfReview(cmd, note.reason.trim());
+      next = setStatus(next, fresh.line, fresh.nth, date, result, null, lang);
+      next = addPromptLine(next, fresh.line, fresh.nth, promptLine(lang, "report", date, result, note.actor.trim()));
     }
     if (await readFile(path, "utf8") !== cur)
       continue;

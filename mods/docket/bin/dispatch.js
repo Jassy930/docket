@@ -148,7 +148,7 @@ if (!context) die(words.mapBusy);
 context.file = config.todoDir + "/" + item.file;
 context.dependencies = item.deps.map(id => items.find(it => it.id === id) ?? { id });
 const task = dispatchTask(config.lang, item, to, reportCommand, space.machine ? localMachine : null, null, attachCommand,
-  childDispatchCommand, childSpace, context);
+  childDispatchCommand, childSpace, context, { command: `bun ${Bun.$.escape(import.meta.dir + "/item.js")}`, space: Bun.$.escape(attachSpace) });
 
 let res;
 if (to) {

@@ -33,6 +33,27 @@ test.each(["zh", "en"])("%s 新建与续推均先检查子事项，按负责人�
   }
 });
 
+test.each(["zh", "en"])("%s Docket 派发支持负责会话自主验收，未提供命令的调用保留原标记限制", lang => {
+  const item = parse("- [ ] Task")[0];
+  const args = [lang, item, null, null, null, null, null, "bun dispatch.js", "demo", null];
+  const text = dispatchTask(...args, { command: "bun item.js", space: "demo" });
+  for (const word of lang === "zh" ? ["已授权范围", "验收条件", "检查证据", "明确要求亲自确认", "暂停", "不冒充用户", "直接上级", "不得自行清除 #介入"]
+    : ["existing authorization", "acceptance criteria", "verification evidence", "personal approval", "holds", "without claiming user approval", "direct parent", "never clear #needs-you"])
+    expect(text).toContain(word);
+  expect(text).toContain('bun item.js confirm "');
+  expect(text).toContain('bun item.js accept "');
+  expect(text).toContain('--space demo --reason "');
+  expect(text).toContain("--nth N");
+  expect(text).not.toContain("\n");
+  const legacy = dispatchTask(...args);
+  expect(legacy).toContain(lang === "zh" ? "不要改事项文件里这条事项的 agent:" : "Do not change this item's agent:");
+  expect(legacy).not.toContain("--reason");
+  const remote = dispatchTask(lang, item, null, "bun report.js parent", "dispatch-host", null, null, "bun dispatch.js", "demo", null,
+    { command: "bun item.js", space: "demo" });
+  expect(remote).toContain(lang === "zh" ? "自主处理命令须在派发主机 dispatch-host 上执行" : "Run self-review commands on the dispatch host dispatch-host");
+  expect(remote).toContain(lang === "zh" ? "交直接上级代写" : "direct parent to record");
+});
+
 test("双语附图保留说明中的分隔符，按缩进归属，不占用 prompt 或对话", () => {
   const a = { date: "2030-02-03", source: "worker", caption: "A · B", path: "album/first proof.png" };
   const zh = "附图（2030-02-03，worker）：A · B · album/first proof.png";
