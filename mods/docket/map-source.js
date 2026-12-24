@@ -18,12 +18,25 @@ function matches(rule, item) {
   return rule.ids?.some(id => id.endsWith("*") ? item.id.startsWith(id.slice(0, -1)) : item.id === id);
 }
 
+// 负责事项独立存放，跨项目挂接临时回落时仍用同一个 ID。
+const ownerId = (file, under, path) => "docket-owner:" + [file, under ?? "", ...path].map(encodeURIComponent).join("/");
+export const isCoordinator = item => item.id?.startsWith("docket-owner:");
+
 // 每个顶层块只进第一个匹配的分类，未匹配的仍在文件根下。
-function classify(items, rules) {
+function classify(file, items, rules) {
+  const owners = new Map([[ownerId(file, null, []), null]]);
+  for (const rule of rules) {
+    for (let i = 1; i <= rule.path.length; i++) {
+      const path = rule.path.slice(0, i);
+      owners.set(ownerId(file, rule.under, path), { path, under: rule.under });
+    }
+  }
   const buckets = new Map([...rules, null].map(rule => [rule, []]));
   const { roots } = treeShape(items);
   roots.forEach((start, k) => {
-    const rule = rules.find(r => matches(r, items[start]));
+    const it = items[start];
+    const rule = owners.has(it.id) ? owners.get(it.id) : rules.find(r => matches(r, it));
+    if (rule && !buckets.has(rule)) buckets.set(rule, []);
     buckets.get(rule ?? null).push(...items.slice(start, roots[k + 1]));
   });
   return buckets;
@@ -40,9 +53,10 @@ export function overviewItems(source, groups = {}) {
       for (const it of list) if (it.id) anchors.set(it.id, anchors.has(it.id) ? null : it);
       continue;
     }
-    const root = { ...parseFile(file, "- [ ] group")[0], title, virtual: "file", id: "docket-overview:" + file };
+    const root = { ...parseFile(file, "- [ ] group")[0], title, virtual: "file", id: "docket-overview:" + file,
+      ownerId: ownerId(file, null, []) };
     items.push(root);
-    grouped.push({ root, buckets: classify(list, group.sections ?? []) });
+    grouped.push({ root, buckets: classify(file, list, group.sections ?? []) });
   }
   const append = (parent, children) => {
     let i = items.indexOf(parent) + 1;
@@ -54,12 +68,13 @@ export function overviewItems(source, groups = {}) {
     for (const [rule, block] of buckets) {
       if (!block.length) continue;
       let parent = anchors.get(rule?.under) ?? root;
-      const path = [root.file, parent.id];
+      const path = [];
       for (const title of rule?.path ?? []) {
         path.push(title);
-        const id = "docket-overview:" + JSON.stringify(path);
+        const owner = ownerId(root.file, rule.under, path);
+        const id = "docket-overview:" + owner;
         if (!sections.has(id)) {
-          const node = { ...root, title, id, virtual: "section", indent: parent.indent + 2 };
+          const node = { ...root, title, id, ownerId: owner, virtual: "section", indent: parent.indent + 2 };
           sections.set(id, node);
           append(parent, [node]);
         }
@@ -72,8 +87,29 @@ export function overviewItems(source, groups = {}) {
     if (!it.virtual) return;
     const { done, total } = subProgress(items, i);
     it.done = total > 0 && done === total;
+    const owners = items.filter(x => x.file === it.file && x.id === it.ownerId);
+    if (owners.length === 1 && owners[0].sourceIndent === 0) {
+      it.owner = owners[0];
+      it.agent = it.owner.agent;
+    }
   });
   return items;
+}
+
+// 找到最近的同项目上级会话。跨项目展示不改变汇报归属。
+export function mapParents(text, item, groups) {
+  const items = overviewItems(new Map([[item.file, text]]), groups);
+  const index = items.findIndex(x => !x.virtual && x.line === item.line && x.nth === item.nth);
+  if (index < 0) return null;
+  const parents = [];
+  let level = items[index]?.indent;
+  for (let i = index - 1; i >= 0 && level > 0; i--) {
+    const it = items[i];
+    if (it.indent >= level) continue;
+    level = it.indent;
+    if (it.agent && it.agent !== item.agent && it.owner?.id !== item.id) parents.push(it.agent);
+  }
+  return parents;
 }
 
 // 全局图的缩进只管展示，所有写入都按原文件重新定位。

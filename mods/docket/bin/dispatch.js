@@ -6,6 +6,7 @@ import { projectFile, slug } from "../todo.js";
 import { launchArgs } from "../agents.js";
 import { readConfig, loadItems, findItem, moveItem, readAgentCache, localMachine } from "./config.js";
 import { sendToAgent, getAgent, findLead, findHub, projectFolder } from "./lead.js";
+import { mapParents } from "../map-source.js";
 
 const config = readConfig();
 const words = ui[config.lang];
@@ -65,6 +66,8 @@ const nth = Number(opt("nth") ?? 0);
 const spaceName = opt("space");
 const agent = opt("agent") ?? config.policy.defaultAgent;
 const to = opt("to");
+const map = argv.includes("--map");
+if (map) argv.splice(argv.indexOf("--map"), 1);
 const fromInbox = argv.includes("--from-inbox");
 if (fromInbox) argv.splice(argv.indexOf("--from-inbox"), 1);
 const line = argv[0];
@@ -77,12 +80,13 @@ try {
   let source = spaceName;
   // 面板知道点的是收件箱；CLI 默认优先匹配目标项目里的同名行。
   if (fromInbox && !to && spaceName) source = "_inbox";
-  else if (!to && spaceName) {
+  else if (!map && !to && spaceName) {
     const matches = items.filter((it) => it.line === line && it.nth === nth);
     if (!matches.some((it) => it.file === projectFile(spaceName)) && matches.some((it) => it.group === null))
       source = "_inbox";
   }
   item = findItem(items, line, nth, source, config.lang);
+  if (map && (!spaceName || to && to !== item.agent)) die(words.mapBusy);
 } catch (err) { die(err.message); }
 try { checkDispatch(items, item, config.lang); }
 catch (err) { die(err.message, err.exitCode); }
@@ -99,6 +103,7 @@ if (to) {
   if (!t) die(words.sessionGone(to));
   space = spaces.find((s) => s.tabs.some((tab) => tab.terminals.some((x) => x.terminal === to)));
   if (!space) die(words.sessionSpace(to));
+  if (map && item.group && slug(space.name) !== item.group) die(words.sessionSpace(to));
 } else {
   if (item.agent && live.some((t) => t.address === item.agent))
     die(words.assigned(item.agent), 2);
@@ -109,14 +114,21 @@ if (to) {
 }
 
 const lead = findLead(space);
-const owner = lead ?? findHub(spaces, config);
 const caller = process.env.HC_TERMINAL_ID;
 const callerInfo = caller && live.find((t) => t.address === caller);
 const callerAgent = inSpace(caller, space) && getAgent(caller, callerInfo);
-const parent = callerAgent ? caller : owner;
+let parent;
+if (map) {
+  const ancestors = mapParents(await Bun.file(config.todoDir + "/" + item.file).text(), item, config.overviewGroups);
+  if (!ancestors) die(words.mapBusy);
+  parent = [...ancestors, lead].find(id => {
+    const agent = id !== to && inSpace(id, space) && getAgent(id);
+    return agent && agent.status !== "blocked";
+  }) ?? null;
+} else parent = callerAgent ? caller : lead ?? findHub(spaces, config);
 const agentOnDuty = parent && getAgent(parent);
 const reportTo = agentOnDuty ? parent : null;
-if (!reportTo) console.error(words.noOwner(config.hubSpace));
+if (!reportTo) console.error(map ? words.mapNoParent : words.noOwner(config.hubSpace));
 else if (agentOnDuty.status === "blocked") console.error(words.sessionBlocked(parent));
 const reportCommand = reportTo && reportTo !== to
   ? `hc send ${Bun.$.escape(reportTo)}` : null;

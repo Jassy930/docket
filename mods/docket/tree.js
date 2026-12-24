@@ -4,10 +4,11 @@ import { h_flex, v_flex, Input } from "gpui-base";
 import { agents, closeOverlay } from "herdr";
 import { localTag, tags } from "./i18n.js";
 import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState,
-  renameItem, subProgress, toggle, treeContext, unmetDeps, ymd } from "./todo.js";
-import { OVERVIEW, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "./map-source.js";
+  renameItem, setAgent, subProgress, toggle, treeContext, unmetDeps, ymd } from "./todo.js";
+import { OVERVIEW, isCoordinator, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "./map-source.js";
 import { canDrop, initialFolds, zoomAt } from "./mindmap.js";
 import { arrange, canvas, fit } from "./map-canvas.js";
+import { button, mapDetails } from "./map-details.js";
 
 const practice = {
   zh: ["产品发布", ["用户体验", "梳理核心场景", "搭建交互原型", "收集试用反馈"], ["需求分析", "访谈种子用户", "分析使用数据"],
@@ -43,10 +44,23 @@ export function openMap(v, file) {
 function refresh(v, previous, text, selection) {
   const folded = new Set([...previous.folded].map(i => mapKey(previous.items[i])));
   const items = mapItems(v, previous.file, text);
-  const selected = selection ? previous.file === OVERVIEW
+  let selected = selection ? previous.file === OVERVIEW
     ? sourceSelection(items, selection.file, selection.text, selection.index) : selection.index : -1;
+  const old = previous.items[previous.selected];
+  if (!selection && previous.inspect && !previous.draft && !previous.drag && old) {
+    const matches = items.filter(x => x.file === old.file && (old.id ? x.id === old.id : x.line === old.line));
+    if (matches.length === 1 && (old.id || previous.items.filter(x => x.file === old.file && x.line === old.line).length === 1))
+      selected = items.indexOf(matches[0]);
+  }
   const m = { ...previous, text, items, selected, camera: { ...previous.camera },
-    folded: new Set(), drag: null, files: null };
+    folded: new Set(), drag: null, files: null, linking: null, question: null };
+  if (!selection && selected >= 0) {
+    m.notice = null;
+    if (previous.question?.node === old && old.agent === items[selected].agent) {
+      m.question = previous.question;
+      m.question.node = items[selected];
+    }
+  }
   items.forEach((item, i) => { if (folded.has(mapKey(item))) m.folded.add(i); });
   // 拖到折叠分支上时自动展开落点。
   for (let i = selected - 1, level = m.items[selected]?.indent; i >= 0 && level > 0; i--) {
@@ -124,13 +138,34 @@ function relocate(v, m, cx, from, to) {
   commit(v, m, cx, source, next, at > index ? at - (after(items, index) - index) : at);
 }
 
-function button(t, id, label, click, primary = false) {
-  return h_flex().id("map-" + id).flex_none().px(10).h(30).items_center().justify_center().rounded(6)
-    .cursor_pointer().text_size(13)
-    .when(primary, el => el.font_semibold().bg(t.accent).text_color(t.accent_foreground).hover(s => s.opacity(0.85)))
-    .when(!primary, el => el.border_1().border_color(t.border).text_color(t.foreground).hover(s => s.bg(t.hover)))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => click(cx)).child(label);
+function inspectorActions(v, m) {
+  return {
+    select(cx, i) {
+      if (m !== v.treeMap || !m.file || m.draft) return;
+      m.selected = i;
+      m.inspect = true;
+      v.picking = m.linking = m.notice = null;
+      for (let k = i - 1, level = m.items[i].indent; k >= 0 && level > 0; k--) {
+        if (m.items[k].indent < level) { m.folded.delete(k); level = m.items[k].indent; }
+      }
+      arrange(m, i);
+      v.detailScroll.scroll_to_item(0);
+      cx.notify();
+    },
+    create(cx, i) {
+      const node = m.items[i], source = sourceContext(m, i);
+      if (source.items.some(it => it.id === node.ownerId)) { m.notice = v.ui.mapBusy; cx.notify(); return; }
+      const title = v.ui.mapOwnerTitle(node.title) + " id:" + node.ownerId;
+      const next = add(source.text, title, v.lang) + "  " + v.ui.mapOwnerTask + "\n";
+      commit(v, m, cx, source, next, source.items.length);
+    },
+    link(cx, i, addr) {
+      const source = sourceContext(m, i), item = source.items[source.index];
+      m.linking = null;
+      commit(v, m, cx, source, setAgent(source.text, item.line, item.nth, addr), source.index);
+      cx.notify();
+    },
+  };
 }
 
 function header(v, m, t) {
@@ -200,7 +235,7 @@ function details(v, m, t) {
       .child(div().truncate().text_size(11.5).text_color(t.muted).child(meta))
       .tooltip([item.title, meta, item.status?.text || item.detail].filter(Boolean).join("\n")))
     .when(adjacent(previous, shown.previous), el => el.child(button(t, "up", "↑", move("up", source.items.indexOf(previous))).tooltip(u.treeMoveUp))
-      .child(button(t, "in", "→", move("in", local)).tooltip(u.treeIndent)))
+      .when(!isCoordinator(item), e => e.child(button(t, "in", "→", move("in", local)).tooltip(u.treeIndent))))
     .when(adjacent(next, shown.next), el => el.child(button(t, "down", "↓", move("down", local + 1 + subProgress(source.items, source.items.indexOf(next)).total)).tooltip(u.treeMoveDown)))
     .when(parent, el => el.child(button(t, "out", "←", move("out", after(source.items, source.items.indexOf(parent)) - subProgress(source.items, local).total - 1)).tooltip(u.treeOutdent)))
     .child(button(t, "done", item.done ? u.mapReopen : "✓ " + u.states.done,
@@ -250,12 +285,16 @@ export function renderTree(v, t) {
   }
   const live = new Map(agents().map(a => [a.address, a.status]));
   m.states = effectiveStates(m.items, m.items.map((it, i) => progressState(it, live.get(it.agent), m.unmet[i])));
+  const actions = inspectorActions(v, m);
   return v_flex().id("tree-view").relative().size_full().overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
     .child(header(v, m, t))
-    .child(canvas(v, m, t, {
-      input: (cx, i, rename) => startInput(v, m, cx, i, rename),
-      move: (cx, from, to) => relocate(v, m, cx, from, to),
-    }))
+    .child(h_flex().w_full().flex_1().min_h(0)
+      .child(canvas(v, m, t, {
+        input: (cx, i, rename) => startInput(v, m, cx, i, rename),
+        move: (cx, from, to) => relocate(v, m, cx, from, to),
+        inspect: actions.select,
+      }))
+      .when(m.inspect && m.selected >= 0 && !m.draft && !m.missing, el => el.child(mapDetails(v, m, t, actions))))
     .child(footer(v, m, t))
     .when(m.menu, e => e.child(picker(v, m, t)));
 }

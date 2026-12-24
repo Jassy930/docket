@@ -1,6 +1,7 @@
 // 坐标以项目根节点左边的中点为原点，展开分支时根节点保持原位。
 import { mindmap } from "./vendor/hierarchy.js";
 import { treeShape } from "./todo.js";
+import { isCoordinator } from "./map-source.js";
 
 // 布局会跨帧复用，只保存主题色名，绘制时再取当前颜色。
 export const colors = ["accent", "ansi6", "ansi5", "ansi2", "ansi3", "ansi1", "muted"];
@@ -67,6 +68,7 @@ export function canDrop(items, from, to) {
   if (to === -1) return (items[from].sourceIndent ?? items[from].indent) > 0;
   if (!items[to] || items[to].virtual === "section" || items[from].file !== items[to].file) return false;
   if (items[to].virtual) return (items[from].sourceIndent ?? items[from].indent) > 0;
+  if (isCoordinator(items[from])) return false;
   for (let k = from + 1; k <= to; k++) if (items[k].indent <= items[from].indent) return true;
   return to < from;
 }

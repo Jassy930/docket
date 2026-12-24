@@ -56,7 +56,7 @@ export default class Todo extends View {
       for (const lang of Object.keys(ui)) {
         this.setLanguage(lang);
         this.initInputs(cx);
-        this.checkInputs[lang] = { input: this.input, treeInput: this.treeInput, note: this.note, cmt: this.cmt };
+        this.checkInputs[lang] = { input: this.input, treeInput: this.treeInput, questionInput: this.questionInput, note: this.note, cmt: this.cmt };
       }
       return;
     }
@@ -105,6 +105,8 @@ export default class Todo extends View {
     });
     this.treeInput = InputState.new({ placeholder: this.ui.treeInput });
     this.treeInput.on("submit", (_e, cx) => addTreeTask(this, cx));
+    this.questionInput = InputState.new({ placeholder: this.ui.mapQuestion });
+    this.questionInput.on("submit", (_e, cx) => this.sendQuestion(cx));
     this.note = InputState.new({ placeholder: this.ui.rejectPlaceholder });
     this.note.on("submit", (_e, cx) => this.reject(cx));
     this.rejecting = null; // 正在写打回意见的事项
@@ -248,7 +250,9 @@ export default class Todo extends View {
     cx.notify();
     const args = [`${this.dir}/bin/dispatch.js`, it.line, "--nth", String(it.nth),
       ...(how.to ? ["--to", how.to] : ["--agent", how.agent])];
-    if (!how.to && !it.group && currentSpace()) args.push("--from-inbox", "--space", currentSpace().name);
+    if (how.map) args.push("--map");
+    const target = how.map ? how.target : currentSpace()?.name;
+    if (!how.to && !it.group && target) args.push("--from-inbox", "--space", target);
     else args.push("--space", it.group ?? "_inbox");
     cx.spawn(async (cx) => {
       try {
@@ -260,6 +264,30 @@ export default class Todo extends View {
       }
       this.busy.delete(key);
       cx.notify();
+    });
+  }
+
+  sendQuestion(cx) {
+    const m = this.treeMap, q = m?.question;
+    const text = this.questionInput.value().trim();
+    if (!this.tree || !q || q.node !== m.items[m.selected] || !text || q.sending) return;
+    const it = q.node.owner ?? q.node;
+    const args = [this.dir + "/bin/question.js", "ask", it.group ?? "_inbox", it.line, String(it.nth), it.agent, text];
+    q.sending = true;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const r = await exec("bun", args, { cwd: this.dir, timeout: deliveryTimeout });
+        if (r.code !== 0 && r.code !== 2) throw Error((r.stderr || r.stdout).trim());
+        if (r.code === 2) notify({ title: this.ui.mapSentNoLog(it.agent), level: "warning" });
+        else notify({ title: this.ui.mapSent(it.agent) });
+        if (this.treeMap?.question === q && this.questionInput.value().trim() === text) this.treeMap.question = null;
+      } catch (err) {
+        notify({ title: this.ui.notifyError, body: err.message, level: "error" });
+      } finally {
+        q.sending = false;
+        cx.notify();
+      }
     });
   }
 
@@ -388,11 +416,18 @@ export default class Todo extends View {
         Object.assign(this, this.checkInputs[lang]);
         this.treeMap = this.practice = null;
         this.files = new Map(Object.entries(SAMPLE(lang)));
-        this.config = { configured: lang === "en", policy: {} };
+        this.config = { configured: lang === "en", policy: {}, overviewGroups: {
+          "demo-cover.md": { title: "Cover", sections: [{ path: ["Print"], titles: ["Await appendix"] }] },
+        } };
         this.skillMatches = false;
         const it = this.items().find((item) => item.flags.includes(tags.acceptance));
         this.selected = this.rejecting = this.commenting = keyOf(it);
         this.picking = lineKey(it);
+        openMap(this, "*");
+        const m = this.treeMap;
+        m.inspect = true;
+        m.selected = m.items.findIndex(x => x.id === it.id);
+        m.question = { node: m.items[m.selected] };
         const all = this.items();
         const groups = (armed) => {
           this.bulk = armed ? { file: it.file, snapshot: acceptSnapshot(all.filter((x) => x.file === it.file)) } : null;
@@ -647,28 +682,34 @@ export default class Todo extends View {
 
   // ▶ 展开的选择区：开新会话 / 发给已有会话继续推进 / 只关联（写 agent:，不发消息）。
   // 已有会话取事项所在 space 里的 agent，没有 space 就取当前 space；原会话排第一。
-  picker(t, it, i, ctx) {
-    const space = it.group ?? (currentSpace() && slug(currentSpace().name));
+  picker(t, it, i, ctx, map = null) {
+    const target = map ? this.mapSessionSpace : currentSpace()?.name;
+    const space = it.group ?? (target && slug(target));
     const sessions = [...ctx.agents.values()]
       .filter((a) => slug(a.space_name) === space)
       .sort((a, b) => (b.address === it.agent) - (a.address === it.agent));
-    const label = (a) => `${a.address} ${a.app ?? ""}${a.address === it.agent ? this.ui.originalSession : ""}`;
+    const label = a => [a.address, a.app, map && a.tab_name, a.address === it.agent && this.ui.originalSession].filter(Boolean).join(" ");
     const machine = ctx.spaces.find((sp) => slug(sp.name) === space)?.machine ?? this.localMachine;
-    const available = installedAgents(this.agentCache, machine, this.config?.policy.defaultAgent);
+    const available = installedAgents(this.agentCache, machine, this.config?.policy.defaultAgent)
+      .filter(a => this.config?.policy.limits?.[a.key] !== 0);
     const line = (title, chips) => h_flex().gap(4).items_center().flex_wrap()
       .child(div().w(42).flex_shrink_0().text_size(11).text_color(t.dim).child(title)).children(chips);
     const pick = (id, text, tip, f) => this.chip(t, id, text, t.foreground).cursor_pointer()
+      .when(map, el => el.max_w(280).truncate())
       .hover((s) => s.bg(t.selected)).tooltip(tip).on_click(f);
-    return v_flex().gap(3)
-      .child(line(this.ui.newSession, available.length ? available.map((a) =>
-        pick(`new-${i}-${a.key}`, a.name, this.ui.startAgent(a.name), (_e, cx) => this.dispatch(cx, it, { agent: a.key })))
-        : [div().text_color(t.dim).child(this.ui.noAgents)]))
-      .when(Boolean(it.agent), (el) => el.child(line(this.ui.resume, [
+    return v_flex().gap(6)
+      .when(map && !map.link && !it.group && target, el => el.child(div().text_color(t.working).child(this.ui.mapInboxTarget(target))))
+      .when(!map?.link && (!map || space), el => el.child(line(this.ui.newSession, available.length ? available.map((a) =>
+        pick(`new-${i}-${a.key}`, a.name, this.ui.startAgent(a.name), (_e, cx) => this.dispatch(cx, it, { agent: a.key, map: !!map, target })))
+        : [div().text_color(t.dim).child(this.ui.noAgents)])))
+      .when(!map?.link && Boolean(it.agent), (el) => el.child(line(this.ui.resume, [
         pick(`to-${i}`, label(ctx.agents.get(it.agent) ?? { address: it.agent }), this.ui.resumeIn(it.agent),
-          (_e, cx) => this.dispatch(cx, it, { to: it.agent }))])))
-      .when(sessions.length > 0, (el) => el.child(line(this.ui.linkOnly, sessions.map((a) =>
+          (_e, cx) => this.dispatch(cx, it, { to: it.agent, map: !!map }))])))
+      .when(map?.link && !sessions.length, el => el.child(div().text_color(t.dim).child(this.ui.mapNoSessions)))
+      .when((!map || map.link) && sessions.length > 0, (el) => el.child(line(this.ui.linkOnly, sessions.map((a) =>
         pick(`ln-${i}-${a.address}`, label(a), this.ui.linkAgent(a.address), (_e, cx) => {
           this.picking = null;
+          if (map) return map.link(cx, a.address);
           this.edit(cx, it.file, (s) => setAgent(s, it.line, it.nth, a.address));
         })))));
   }
@@ -771,6 +812,7 @@ export default class Todo extends View {
     this.picking = f.picking ? null : f.key;
     if (this.picking) {
       const space = f.group ? spaces().find((sp) => slug(sp.name) === f.group) : currentSpace();
+      this.mapSessionSpace = space?.name;
       cx.spawn(async (cx) => this.refreshAgents(cx, space?.machine ?? null));
     }
     cx.notify();

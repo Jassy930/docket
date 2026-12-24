@@ -1096,6 +1096,11 @@ async function mapPanel(text, host = {}) {
       Background: { solid: color => ({ opacity: () => color }) } });
   let value = "";
   panel.treeInput = { value: () => value, set_value: t => { value = t; }, focus() {}, set_selected_range() {} };
+  let question = "";
+  panel.questionInput = { value: () => question, set_value: t => { question = t; }, focus() {} };
+  panel.ages = new Map();
+  panel.today = ymd(new Date());
+  panel.detailScroll = make();
   panel.treeFocus = { focus() {} };
   Object.assign(panel, { ready: true, board: true, tree: host.props?.()?.view !== "projects",
     busy: new Set(), processOpen: new Set(), config: { policy: {} }, projectScroll: make(), detailScroll: make(),
@@ -1116,7 +1121,7 @@ async function mapPanel(text, host = {}) {
     fire("canvas", event, { local_position: { x: x * 1.25, y: y * 1.25 }, click_count: count, pressed_button: "left" });
   };
   render();
-  return { panel, colors, labels, render, click, fire, pointer, submit: () => addTreeTask(panel, cx),
+  return { panel, colors, labels, render, click, fire, pointer, handlers, submit: () => addTreeTask(panel, cx),
     restore: () => { if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; } };
 }
 
@@ -1532,5 +1537,193 @@ test("分类禁止键盘新增和拖入，跳过被分到别组的相邻事项",
     pointer(3, "on_mouse_down"); render();
     expect(labels.has("↑")).toBe(false);
     expect(labels.has("→")).toBe(false);
+  } finally { restore(); }
+});
+
+const mapWorker = (address, state = "idle") => ({ address, agent: "codex", state: "live", labels: {},
+  foreground: { name: "codex" }, status: { app: "codex", state } });
+function mapSessions(workers) {
+  sessions({ workers });
+  const state = JSON.parse(read(join(root, "state.json")));
+  state.spaces[0].tabs = [{ terminals: workers.map(t => ({ terminal: t.address })) }];
+  writeFileSync(join(root, "state.json"), JSON.stringify(state));
+}
+
+test("脑图派发按真实项目寻找最近可用的上级，原行变化或目标错位不回退到收件箱", async () => {
+  const first = mapWorker("parent"), nearest = mapWorker("nearest");
+  mapSessions([first, nearest]);
+  await cache(hostname(), [entry("codex")]);
+  save("config.json", { hubSpace: "inbox", policy: { defaultAgent: "codex" } });
+  const file = join(data, "todo/demo.md"), inbox = join(data, "todo/_inbox.md");
+  const line = "    - [ ] 待分配";
+  const run = (...extras) => cli("dispatch", line, "--space", "demo", "--map", ...extras);
+  writeFileSync(inbox, "- [ ] 收件箱\n" + line + "\n");
+  expect(run().code).not.toBe(0);
+  expect(read(inbox)).toBe("- [ ] 收件箱\n" + line + "\n");
+  expect(existsSync(join(root, "launch.json"))).toBe(false);
+  const before = "- [ ] 根 agent:parent\n  - [ ] 一级 agent:nearest\n" + line + "\n";
+  writeFileSync(file, before);
+  expect(run("--to", "nearest").code).not.toBe(0);
+  expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
+  const result = run();
+  expect(result.code, result.err).toBe(0);
+  expect(JSON.parse(result.out)).toMatchObject({ parent: "nearest", reportTo: "nearest", space: "demo", wrote: true });
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("hc send nearest");
+  writeFileSync(file, before);
+  mapSessions([first, mapWorker("nearest", "blocked")]);
+  expect(JSON.parse(run().out).parent).toBe("parent");
+  writeFileSync(file, before);
+  mapSessions([]);
+  expect(JSON.parse(run().out)).toMatchObject({ parent: null, reportTo: null });
+  const cross = task + " agent:sample-hub";
+  writeFileSync(file, cross + "\n");
+  expect(cli("dispatch", cross, "--map", "--space", "demo", "--to", "sample-hub").code).not.toBe(0);
+  expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
+});
+
+test("直接询问与回复只发给原层会话，保留 leader 待办，拒绝失效、跨项目和冒名回复", () => {
+  const line = "  - [x] 结果 agent:assigned";
+  const before = "- [ ] 分支\n" + line + "\n" + line + "\n    > 用户评论（2026-12-20，待处理）：请负责人确认\n";
+  const path = join(data, "todo/demo.md");
+  writeFileSync(path, before);
+  const run = (verb, addr, text) => cli("question", verb, "demo", line, "1", addr, text);
+  mapSessions([mapWorker("assigned", "blocked")]);
+  expect(run("ask", "assigned", "问询").err).toContain("blocked");
+  expect(run("ask", "other", "问询").code).toBe(1);
+  mapSessions([]);
+  expect(run("ask", "assigned", "问询").code).toBe(1);
+  expect(read(path)).toBe(before);
+  expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
+  mapSessions([mapWorker("assigned")]);
+  const sent = run("ask", "assigned", "何时完成？");
+  expect(sent.code, sent.err).toBe(0);
+  const event = JSON.parse(read(join(root, "sent.jsonl")));
+  expect(event.to).toBe("assigned");
+  expect(event.message).toContain("何时完成？");
+  expect(event.message).toContain("question.js");
+  expect(event.message).not.toContain("comment.js");
+  env.HC_TERMINAL_ID = "other";
+  expect(run("reply", "assigned", "不会写入").code).toBe(1);
+  env.HC_TERMINAL_ID = "assigned";
+  expect(run("reply", "assigned", "已完成").code).toBe(0);
+  const [, first, item] = parse(read(path));
+  expect(first.thread).toHaveLength(0);
+  expect(item.comments).toEqual([{ date: "2026-12-20", done: false, text: "请负责人确认" }]);
+  expect(item.thread.map(e => e.kind)).toEqual(["用户评论", "询问", "回复"]);
+  expect(item.thread.slice(1).every(e => e.meta.endsWith("，assigned"))).toBe(true);
+  expect(item.done).toBe(true);
+  expect(read(join(root, "sent.jsonl")).trim().split("\n")).toHaveLength(1);
+});
+
+test("全局图点击分组创建独立负责事项，关联不发送，提问与派发使用 office 的原行和会话", async () => {
+  const calls = [], notices = [];
+  const { panel, pointer, render, click, fire, labels, handlers, restore } = await mapPanel("", {
+    props: () => ({ view: "overview" }),
+    agents: () => [{ address: "owner", app: "codex", status: "idle", space_name: "office" },
+      { address: "elsewhere", app: "codex", status: "idle", space_name: "robot" }],
+    spaces: () => [{ name: "office", id: "o" }, { name: "robot", id: "r" }],
+    notify: n => notices.push(n),
+    exec: async (_cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; },
+  });
+  const select = i => { pointer(i, "on_mouse_down"); pointer(i, "on_window_mouse_up"); render(); };
+  try {
+    const robot = "- [ ] 数采 id:capture agent:elsewhere\n";
+    const branch = "- [x] 导入 id:transfer-1\n  - [x] 复核\n";
+    panel.config.overviewGroups = { "office.md": { title: "办公", sections: [
+      { path: ["Transfer"], under: "capture", ids: ["transfer-*"] },
+    ] } };
+    panel.config.policy = { defaultAgent: "codex", limits: { claude: 0 } };
+    panel.agentCache = { machines: { local: { agents: [entry("codex"), entry("claude")] } } };
+    panel.localMachine = "local";
+    panel.refreshAgents = async () => {};
+    panel.files = new Map([["robot.md", robot], ["office.md", branch]]);
+    panel.treeMap = null;
+    panel.edit = (cx, file, apply, saved) => {
+      expect(file).toBe("office.md");
+      panel.files = new Map(panel.files).set(file, apply(panel.files.get(file)));
+      saved(cx);
+    };
+    render(); select(0);
+    expect(handlers.has("map-inspector")).toBe(true);
+    expect(handlers.has("map-dispatch")).toBe(true);
+    click("map-kid-1");
+    expect(labels.has("Transfer")).toBe(true);
+    expect(panel.files.get("office.md")).toBe(branch);
+    click("map-owner");
+    const index = panel.treeMap.selected;
+    expect(panel.treeMap.items[index].title).toBe("统筹Transfer");
+    expect(handlers.has("map-in")).toBe(false);
+    expect(panel.files.get("office.md")).toStartWith(branch + "- [ ] 统筹Transfer id:");
+    click("map-link");
+    expect(handlers.has("ln-" + index + "-elsewhere")).toBe(false);
+    click("ln-" + index + "-owner");
+    expect(calls).toHaveLength(0);
+    expect(panel.files.get("office.md")).toContain("agent:owner");
+    select(1);
+    expect(handlers.has("map-owner")).toBe(false);
+    click("map-ask");
+    panel.questionInput.set_value("哪些已完成？");
+    click("map-send");
+    await panel.writing;
+    expect(calls[0].slice(1)).toEqual(["ask", "office", panel.treeMap.items[index].line, "0", "owner", "哪些已完成？"]);
+    expect(notices[0].title).toContain("owner");
+    click("map-dispatch");
+    expect(handlers.has("new-" + index + "-claude")).toBe(false);
+    click("to-" + index);
+    expect(calls[1].slice(1)).toEqual([panel.treeMap.items[index].line, "--nth", "0", "--to", "owner", "--map", "--space", "office"]);
+    expect(panel.files.get("robot.md")).toBe(robot);
+    expect(panel.files.get("office.md")).toStartWith(branch);
+    select(3);
+    expect(handlers.has("map-link")).toBe(true);
+    expect(handlers.has("map-dispatch")).toBe(false);
+    fire("dismiss"); render();
+    expect(handlers.has("map-inspector")).toBe(false);
+  } finally { restore(); }
+});
+
+test("收件箱派发锁定打开时的项目，单项目询问发出时的文件刷新不重复发送", async () => {
+  let active = "demo", finish;
+  const calls = [];
+  const { panel, pointer, click, render, handlers, labels, restore } = await mapPanel("- [ ] 收件箱\n", {
+    spaces: () => [{ id: "demo", name: "demo" }, { id: "other", name: "other" }],
+    focused: () => ({ space: active }), notify() {},
+    exec: async (_cmd, args) => {
+      calls.push(args);
+      if (args[1] === "ask") await new Promise(resolve => { finish = resolve; });
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  const select = i => { pointer(i, "on_mouse_down"); pointer(i, "on_window_mouse_up"); render(); };
+  try {
+    panel.agentCache = { machines: { local: { agents: [entry("codex")] } } };
+    panel.localMachine = "local";
+    panel.refreshAgents = async () => {};
+    select(0);
+    click("map-dispatch");
+    active = "other"; render();
+    expect(labels.has(panel.ui.mapInboxTarget("demo"))).toBe(true);
+    click("new-0-codex");
+    expect(calls[0].slice(-3)).toEqual(["--from-inbox", "--space", "demo"]);
+    const text = "- [ ] 一级\n  - [ ] 二级\n    - [ ] 三级 id:task agent:owner\n      正在核对\n";
+    panel.files = new Map([["demo.md", text]]);
+    const { openMap } = await import("../tree.js");
+    openMap(panel, "demo.md"); render(); select(2);
+    expect(labels.has("正在核对")).toBe(true);
+    click("map-ask");
+    panel.questionInput.set_value("进度如何？");
+    click("map-send");
+    panel.files = new Map([["demo.md", text + "      > 询问（2026-12-24，owner）：进度如何？\n"]]);
+    render();
+    click("map-send");
+    expect(calls).toHaveLength(2);
+    finish(); await panel.writing; render();
+    expect(handlers.has("map-send")).toBe(false);
+    expect(panel.treeMap.selected).toBe(2);
+    click("map-ask");
+    panel.questionInput.set_value("新的问题");
+    panel.files = new Map([["demo.md", text.replace("agent:owner", "agent:other")]]);
+    render();
+    expect(handlers.has("map-send")).toBe(false);
+    expect(calls).toHaveLength(2);
   } finally { restore(); }
 });

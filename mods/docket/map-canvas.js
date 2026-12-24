@@ -104,13 +104,14 @@ export function canvas(v, m, t, actions) {
     const p = e.local_position && point(e);
     m.camera = zoomAt(m.camera, m.camera.z * factor, p ? p.x - m.w / 2 : 0, p ? p.y - m.h / 2 : 0);
   };
-  const board = div().id("map-canvas").relative().flex_1().min_h(0).w_full().overflow_hidden()
+  const board = div().id("map-canvas").relative().flex_1().min_w(0).h_full().overflow_hidden()
     .bg(t.background).cursor_grab().when(!m.draft, el => el.track_focus(v.treeFocus))
     .on_size_change((size, cx) => {
       if (!size.width || !size.height || (m.w === size.width / unit && m.h === size.height / unit)) return;
       m.w = size.width / unit;
       m.h = size.height / unit;
-      fit(m);
+      if (m.selected >= 0) arrange(m, m.selected);
+      else fit(m);
       cx.notify();
     })
     .on_pinch((e, cx) => { if (!m.drag) { zoom(e, 1 + e.delta); cx.notify(); } })
@@ -122,7 +123,7 @@ export function canvas(v, m, t, actions) {
     })
     .on_key_down((e, cx) => {
       if (m.draft || e.modifiers.platform || e.modifiers.control || e.modifiers.alt) return;
-      if (e.key === "escape") { m.drag = null; m.selected = -1; }
+      if (e.key === "escape") { m.drag = null; m.selected = -1; m.inspect = false; }
       else if (e.key === "tab" && !e.modifiers.shift) actions.input(cx, m.selected);
       else if ((e.key === "enter" || e.key === "f2") && m.selected >= 0) actions.input(cx, m.selected, true);
       else return;
@@ -155,6 +156,7 @@ export function canvas(v, m, t, actions) {
       const d = m.drag;
       if (!d) return;
       m.drag = null;
+      if (!d.moving && d.from >= 0 && m.file) actions.inspect(cx, d.from);
       if (d.point && e.local_position && d.text === m.text) {
         const to = drop(d, point(e));
         if (to !== undefined) actions.move(cx, d.from, to);

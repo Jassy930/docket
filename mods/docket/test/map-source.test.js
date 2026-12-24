@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OVERVIEW, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "../map-source.js";
+import { OVERVIEW, mapParents, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "../map-source.js";
 import { add, addChild, moveBranch, moveItem, parseFile, renameItem, subProgress, toggle, treeContext } from "../todo.js";
 import { canDrop } from "../mindmap.js";
 
@@ -10,6 +10,26 @@ const files = new Map([
   ["_inbox.md", "- [ ] 未归属\n"],
 ]);
 const groups = { "office.md": "办公日常运维" };
+
+test("分类负责人留在源文件顶层，跨项目展示、目标回落和单项目图共用同一会话", () => {
+  const config = { "office.md": { title: "Office", sections: [
+    { path: ["Collect"], ids: ["job"], under: "capture" },
+  ] } };
+  const source = new Map([["robot.md", "- [ ] Capture id:capture agent:other"], ["office.md", "- [ ] Job id:job\n"]]);
+  const group = overviewItems(source, config)[1];
+  const text = source.get("office.md") + "- [ ] Owner id:" + group.ownerId + " agent:assigned\n";
+  source.set("office.md", text);
+  const local = parseFile("office.md", text);
+  expect(canDrop(local, 1, 0)).toBe(false);
+  expect(mapParents(text, local[0], config)).toEqual(["assigned"]);
+  expect(mapParents(text, local[1], config)).toEqual([]);
+  for (const withTarget of [true, false]) {
+    if (!withTarget) source.delete("robot.md");
+    const items = overviewItems(source, config);
+    expect(items.find(x => x.title === "Collect").owner.agent).toBe("assigned");
+    expect(canDrop(items, items.findIndex(x => x.title === "Owner"), items.findIndex(x => x.id === "job"))).toBe(false);
+  }
+});
 const map = () => {
   const text = overviewSource(files, ["robot.md", "office.md"]);
   return { file: OVERVIEW, text, items: overviewItems(text, groups) };

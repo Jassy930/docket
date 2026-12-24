@@ -276,7 +276,7 @@ function actionBar(v, t, it, i, f, unmet) {
 }
 
 // 现状块：日期、现状文字和标签（#标签、agent、项目名）。
-function statusBlock(v, t, it, chips) {
+export function statusBlock(v, t, it, chips) {
   const sum = summary(it);
   return v_flex().gap(6).p(10).rounded(8).border_1().border_color(t.border).bg(t.background)
     .child(h_flex().gap(8).items_center()
@@ -287,7 +287,7 @@ function statusBlock(v, t, it, chips) {
 }
 
 // 详细过程：默认折叠。展开后按时间倒序列出汇报、决定、评论、回复、验收意见和附图，再是其余详情，prompt 放最后。
-function processBlock(v, t, it, i) {
+export function processBlock(v, t, it, i) {
   const key = keyOf(it);
   const rows = timeline(it, v.today);
   const rest = summary(it).rest;
