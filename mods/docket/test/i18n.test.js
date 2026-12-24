@@ -52,10 +52,11 @@ test("host manifest titles match both panel languages", async () => {
   expect(manifest.title).toBe("Docket");
   expect(ui.zh.tasks).toBe(manifest.title);
   expect(ui.en.tasks).toBe(manifest.title);
-  expect(manifest.palette.map((item) => item.title)).toEqual([bilingual("newTask"), bilingual("projects")]);
+  expect(manifest.palette.map((item) => item.title)).toEqual([bilingual("newTask"), bilingual("projects"), bilingual("tree")]);
   expect(manifest.palette[0].args.name).toBe("docket");
   expect(manifest.palette[1].args.mod).toBe("docket");
   expect(manifest.palette[1].args.name).toBe(bilingual("projects"));
+  expect(manifest.palette[2].args.props.view).toBe("tree");
 });
 
 test("runtime code keeps protocol spellings and wake messages in the dictionary", async () => {

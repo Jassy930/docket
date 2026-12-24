@@ -27,6 +27,18 @@
         "name": "项目进展 / Project progress"
       },
       "words": "todo project progress dependencies 待办 事项 项目 进展 依赖"
+    },
+    {
+      "title": "事项树实验 / Task tree experiment",
+      "command": "tab.new",
+      "args": {
+        "mod": "docket",
+        "props": {
+          "view": "tree"
+        },
+        "name": "事项树实验 / Task tree experiment"
+      },
+      "words": "todo tree mind map outline split tasks 子事项 脑图 树状 拆分 整理"
     }
   ]
 }

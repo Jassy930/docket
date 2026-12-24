@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { selectItem, checkAction } from "../bin/item.js";
-import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent, acceptMany, acceptSnapshot } from "../todo.js";
+import { lastActivity, itemViews, projectJump, parse, toggle, remove, add, addChild, moveItem, treeContext, archive, addComment, resolveComments, addPromptLine, depGraph, reach, keyOf, effectiveStates, unmetDeps, subProgress, progressState, ymd, isDue, dueLabel, parseFile, slug, unflag, setAgent, acceptMany, acceptSnapshot } from "../todo.js";
 
 const doc = "# 待办\n- [ ] 甲 @2030-11-26\n\n  - [x] 乙\n备注\n";
 
@@ -56,6 +56,40 @@ test("add 补换行，空文件也能加", () => {
   expect(add(null, "丙")).toBe("- [ ] 丙\n");
   expect(add("x", "丙")).toBe("x\n- [ ] 丙\n");
   expect(add(doc, "丙")).toBe(doc + "- [ ] 丙\n");
+});
+
+test("事项树新增子项放在父事项的完整子树后，标签按界面语言保存", () => {
+  const text = "- [ ] 父\n  现状\n  > 任务说明\n  - [ ] 子\n    子详情\n- [ ] 兄\n";
+  expect(addChild(text, "- [ ] 父", 0, "新拆分 #待验收")).toBe(
+    "- [ ] 父\n  现状\n  > 任务说明\n  - [ ] 子\n    子详情\n  - [ ] 新拆分 #待验收\n- [ ] 兄\n");
+  expect(addChild(text, "missing", 0, "找不到")).toBe(text);
+  expect(addChild(text, "- [ ] 父", 0, "   ")).toBe(text);
+  const en = addChild("- [ ] Parent", "- [ ] Parent", 0, "Review #待验收", "en");
+  expect(en).toBe("- [ ] Parent\n  - [ ] Review #to-accept");
+});
+
+test("事项树调整缩进和同级顺序时保留整块详情、prompt、标签和 agent", () => {
+  const text = [
+    "- [ ] 父 id:p", "  > 父指令", "  - [ ] 子 agent:worker #介入", "    子详情", "    - [x] 孙 done:2030-01-01",
+    "  - [ ] 另一个子", "- [ ] 兄", "  - [ ] 兄的子", "    > 子指令", "",
+  ].join("\n");
+  const items = parse(text);
+  expect(treeContext(items, 1)).toMatchObject({ parent: { title: "父" }, next: { title: "另一个子" } });
+  expect(moveItem(text, "  - [ ] 另一个子", 0, "up")).toBe([
+    "- [ ] 父 id:p", "  > 父指令", "  - [ ] 另一个子", "  - [ ] 子 agent:worker #介入", "    子详情", "    - [x] 孙 done:2030-01-01",
+    "- [ ] 兄", "  - [ ] 兄的子", "    > 子指令", "",
+  ].join("\n"));
+  const out = moveItem(text, "  - [ ] 子 agent:worker #介入", 0, "out");
+  expect(out).toBe([
+    "- [ ] 父 id:p", "  > 父指令", "  - [ ] 另一个子", "- [ ] 子 agent:worker #介入", "  子详情", "  - [x] 孙 done:2030-01-01",
+    "- [ ] 兄", "  - [ ] 兄的子", "    > 子指令", "",
+  ].join("\n"));
+  expect(parse(out).map((it) => [it.title, it.parent])).toEqual([
+    ["父", null], ["另一个子", "父"], ["子", null], ["孙", "子"], ["兄", null], ["兄的子", "兄"],
+  ]);
+  expect(moveItem(text, "- [ ] 兄", 0, "in")).toContain("  - [ ] 兄\n    - [ ] 兄的子\n      > 子指令");
+  expect(moveItem(text, "  - [ ] 子 agent:worker #介入", 0, "in")).toBe(text); // 没有前一个同级项
+  expect(moveItem(text, "- [ ] 父 id:p", 0, "out")).toBe(text);
 });
 
 test("@日期：取出 due，标题里去掉；邮箱之类不算", () => {

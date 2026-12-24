@@ -10,6 +10,7 @@ import {
 import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, acceptFiles, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
+import { addTreeTask, renderTree } from "./tree.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
 
 const MOD_NAME = "docket";
@@ -28,10 +29,12 @@ export default class Todo extends View {
     this.overlay = props()?.overlay ?? null; // 有值 = 快速新增弹窗
     const view = props()?.view ?? null;
     this.board = view === "projects"; // 项目进展 tab：只显示和操作
+    this.tree = view === "tree";
     if (this.board || checking()) {
       this.projectScroll = ScrollHandle.new();
       this.detailScroll = ScrollHandle.new();
     }
+    if (this.tree || checking()) this.treeScroll = ScrollHandle.new();
     this.isPanel = !this.overlay && !view; // 只有侧栏负责角标、提醒、归档；带任何 view 的副本都不算
     this.ages = new Map(); // agent 地址 → { status, ms }：hc 记录的最近一次状态变化时间
     this.agePending = new Set();
@@ -52,7 +55,7 @@ export default class Todo extends View {
       for (const lang of Object.keys(ui)) {
         this.setLanguage(lang);
         this.initInputs(cx);
-        this.checkInputs[lang] = { input: this.input, note: this.note, cmt: this.cmt };
+        this.checkInputs[lang] = { input: this.input, treeInput: this.treeInput, note: this.note, cmt: this.cmt };
       }
       return;
     }
@@ -96,6 +99,8 @@ export default class Todo extends View {
       this.input.set_value("");
       this.edit(cx, projectFile(currentSpace()?.name), (t) => add(t, title, this.lang), () => this.overlay && closeOverlay(this.overlay));
     });
+    this.treeInput = InputState.new({ placeholder: this.ui.treeInput });
+    this.treeInput.on("submit", (_e, cx) => addTreeTask(this, cx));
     this.note = InputState.new({ placeholder: this.ui.rejectPlaceholder });
     this.note.on("submit", (_e, cx) => this.reject(cx));
     this.rejecting = null; // 正在写打回意见的事项
@@ -374,7 +379,7 @@ export default class Todo extends View {
           this.bulk = armed ? { file: it.file, snapshot: acceptSnapshot(all.filter((x) => x.file === it.file)) } : null;
           return v_flex().id(`check-groups-${armed}`).children(this.groups(t, itemViews(all, this.today).project, all, { spaces: spaces(), agents: new Map() }));
         };
-        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), this.renderQuick(t)]);
+        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), renderTree(this, t), this.renderQuick(t)]);
       }));
     }
     if (this.loadError) return div().p(16).text_color(t.blocked).child(this.ui.loadError(this.loadError));
@@ -382,6 +387,7 @@ export default class Todo extends View {
     this.refreshAges(cx);
     if (this.overlay) return this.renderQuick(t);
     if (this.board) return renderProjects(this, t);
+    if (this.tree) return renderTree(this, t);
     if (!this.isPanel) return div().p(16).text_color(t.dim).child(this.ui.unknownView);
     return this.renderPanel(t);
   }

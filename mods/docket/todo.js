@@ -464,3 +464,70 @@ export function add(text, title, lang = "zh") {
   const localized = title.replace(TAG, (_, space, word) => space + "#" + localTag(word, lang));
   return t + (t && !t.endsWith("\n") ? "\n" : "") + `- [ ] ${localized}\n`;
 }
+
+export function addChild(text, line, nth, title, lang = "zh") {
+  const lines = (text ?? "").split("\n");
+  const i = locate(lines, line, nth);
+  if (i < 0 || !title.trim()) return text;
+  const end = blockEnd(lines, i);
+  const indent = /^\s*/.exec(line)[0].length + 2;
+  const child = add("", title.trim(), lang).trimEnd();
+  lines.splice(end, 0, " ".repeat(indent) + child);
+  return lines.join("\n");
+}
+
+export function treeContext(items, i) {
+  const item = items[i];
+  if (!item) return {};
+  let parent, previous, next;
+  for (let k = i - 1; k >= 0; k--) {
+    if (items[k].indent < item.indent) { parent = items[k]; break; }
+    if (!previous && items[k].indent === item.indent) previous = items[k];
+  }
+  for (let k = i + 1; k < items.length; k++) {
+    if (items[k].indent < item.indent) break;
+    if (items[k].indent === item.indent) { next = items[k]; break; }
+  }
+  const grandparent = parent && [...items.slice(0, items.indexOf(parent))].reverse().find((x) => x.indent < parent.indent);
+  return { parent, grandparent, previous, next };
+}
+
+function shiftIndent(block, amount) {
+  return block.map((line) => {
+    if (!line.trim() || amount === 0) return line;
+    const indent = /^\s*/.exec(line)[0];
+    return amount > 0 ? " ".repeat(amount) + line : indent.slice(Math.min(indent.length, -amount)) + line.slice(indent.length);
+  });
+}
+
+export function moveItem(text, line, nth, direction) {
+  const lines = (text ?? "").split("\n");
+  const items = parse(text);
+  const i = items.findIndex((item) => item.line === line && item.nth === nth);
+  if (i < 0) return text;
+  const item = items[i];
+  const { parent, previous, next } = treeContext(items, i);
+  const start = locate(lines, line, nth);
+  const end = blockEnd(lines, start);
+  if (direction === "in" && previous) {
+    lines.splice(start, end - start, ...shiftIndent(lines.slice(start, end), 2));
+  } else if (direction === "out" && parent) {
+    const block = shiftIndent(lines.slice(start, end), parent.indent - item.indent);
+    lines.splice(start, end - start);
+    const parentStart = locate(lines, parent.line, parent.nth);
+    lines.splice(blockEnd(lines, parentStart), 0, ...block);
+  } else {
+    const neighbor = direction === "up" ? previous : direction === "down" ? next : null;
+    if (!neighbor) return text;
+    const otherStart = locate(lines, neighbor.line, neighbor.nth);
+    const otherEnd = blockEnd(lines, otherStart);
+    if (direction === "up") {
+      const moving = lines.slice(start, end), gap = lines.slice(otherEnd, start), other = lines.slice(otherStart, otherEnd);
+      lines.splice(otherStart, end - otherStart, ...moving, ...gap, ...other);
+    } else {
+      const moving = lines.slice(start, end), gap = lines.slice(end, otherStart), other = lines.slice(otherStart, otherEnd);
+      lines.splice(start, otherEnd - start, ...other, ...gap, ...moving);
+    }
+  }
+  return lines.join("\n");
+}
