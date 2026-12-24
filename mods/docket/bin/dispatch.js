@@ -125,21 +125,18 @@ const caller = process.env.HC_TERMINAL_ID;
 const callerInfo = caller && live.find((t) => t.address === caller);
 const callerAgent = inSpace(caller, space) && getAgent(caller, callerInfo);
 const sourceText = await Bun.file(config.todoDir + "/" + item.file).text();
-let parent;
-if (map) {
-  const ancestors = mapParents(sourceText, item, config.overviewGroups);
-  if (!ancestors) die(words.mapBusy);
-  parent = [...ancestors, lead].find(id => {
-    const agent = id !== to && inSpace(id, space) && getAgent(id);
-    return agent && agent.status !== "blocked";
-  }) ?? null;
-} else parent = callerAgent ? caller : lead ?? findHub(spaces, config);
-const agentOnDuty = parent && getAgent(parent);
-const reportTo = agentOnDuty ? parent : null;
+const ancestors = mapParents(sourceText, item, config.overviewGroups);
+if (!ancestors) die(words.mapBusy);
+const previousParent = to && live.find(t => t.address === to)?.parent;
+const candidate = (ancestors[0] ?? (to ? previousParent :
+  (!map && callerAgent ? caller : lead) ?? (!map ? findHub(spaces, config) : null))) || null;
+const reportTo = candidate === to ? null : candidate;
+const agentOnDuty = reportTo && getAgent(reportTo);
+const parent = agentOnDuty ? reportTo : null;
 if (!reportTo) console.error(map ? words.mapNoParent : words.noOwner(config.hubSpace));
-else if (agentOnDuty.status === "blocked") console.error(words.sessionBlocked(parent));
-const reportCommand = reportTo && reportTo !== to
-  ? `hc send ${Bun.$.escape(reportTo)}` : null;
+else if (!agentOnDuty) console.error(words.reportPending(reportTo, words.sessionGone(reportTo)));
+else if (agentOnDuty.status === "blocked") console.error(words.sessionBlocked(reportTo));
+const reportCommand = reportTo ? `bun ${Bun.$.escape(import.meta.dir + "/report.js")} ${Bun.$.escape(reportTo)}` : null;
 const childDispatchCommand = `bun ${Bun.$.escape(import.meta.dir + "/dispatch.js")}`;
 const childSpace = Bun.$.escape(space.name);
 

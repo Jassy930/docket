@@ -151,6 +151,8 @@ export const ui = {
     mapOwnerTask: "汇总本分组进度与阻碍，保留原有负责人、审批和暂停约束。未经确认不恢复暂停任务。",
     mapInboxTarget: name => "新建会话会把所属整支移至 " + name,
     mapNoParent: "本项目没有可接收汇报的上级会话，此次派发无上级。",
+    reportSelf: "汇报上级不能是当前执行会话，请核对事项和会话层级。",
+    reportPending: (to, reason) => `未能汇报给直接上级 ${to}，请保留内容，待其可用后重试，不越级转发。${reason}`,
     mapUnlinked: "尚未关联会话", mapDetails: "事项详情", mapNoSessions: "当前项目暂无可关联的会话",
     treeHint: "单击查看详情和会话    ·    拖动拆分    ·    双击改名    ·    Tab 新增子项",
     mapDemo: "练习图", mapTemporary: "仅供练习，不写入项目",
@@ -337,6 +339,8 @@ export const ui = {
     mapOwnerTask: "Summarize progress and blockers. Preserve existing assignments and approval requirements. Keep paused tasks on hold.",
     mapInboxTarget: name => "A new session moves the entire branch to " + name,
     mapNoParent: "No available parent session in this project. The task has no reporting session.",
+    reportSelf: "The reporting parent cannot be the worker itself. Check the task and session hierarchy.",
+    reportPending: (to, reason) => `Could not report to direct parent ${to}. Keep the report and retry when it is available. Do not bypass it. ${reason}`,
     mapUnlinked: "No linked session", mapDetails: "Task details", mapNoSessions: "No sessions available in this project",
     treeHint: "Click for details and sessions    ·    Drag to nest    ·    Double-click to rename    ·    Tab to add a child",
     mapDemo: "Practice", mapTemporary: "Practice only · Changes are not saved",
@@ -537,14 +541,15 @@ export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTo
   ].filter(Boolean).join(separator).replace(/\s*\n\s*/g, " ");
   const childDispatch = childDispatchCommand && childSpace
     ? lang === "zh"
-      ? `需要拆分任务时，可以在项目文件中先写好缩进的子事项，再用 ${childDispatchCommand} "<子事项整行>" --space ${childSpace} --agent "<key>" 继续派发。新会话会挂在当前会话下面，并把结果先汇报给你。`
-      : `When the task needs splitting, first add indented child items to the project file, then use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --agent "<key>" to dispatch them. Each new session is attached below your session and reports back to you first.`
+      ? `需要拆分任务时，可以在项目文件中先写好缩进的子事项，再用 ${childDispatchCommand} "<子事项整行>" --space ${childSpace} --agent "<key>" 继续派发。新会话按事项层级挂到最近的负责会话下面，只向直接上级汇报。`
+      : `When the task needs splitting, first add indented child items to the project file, then use ${childDispatchCommand} "<exact child item line>" --space ${childSpace} --agent "<key>" to dispatch them. Each new session is attached to its nearest responsible ancestor and reports only to that direct parent. `
     : lang === "zh" ? "不要启动其他 agent；" : "Do not start other agents. ";
   if (lang === "zh") return [
     to ? "接下来请推进这条 todo 事项：" : "", body, `（这是 todo 事项「${item.title}」。`,
     reportTool ? `完成、卡住或需要用户拍板时，用 ${reportTool} 工具汇报「<事项标题>：<一句话结论或问题>」。` :
     reportCommand ? `完成、卡住或需要用户拍板时，${reportHost ? `在派发主机 ${reportHost} 上` : ""}用 ${reportCommand} "<事项标题>：<一句话结论或问题>" 汇报。` : "",
     !reportTool && reportCommand && reportHost ? "无法访问派发主机时，将填好的汇报命令交给用户转交。" : "",
+    "只向此次指定的直接上级汇报，不抄送或越级。上级需要人处理或离线时，保留汇报等待其可用。收到子事项汇报后，先核实并更新事项，由你自行决定是否向自己的直接上级汇总上报，不自动转发。未指定上级时向用户汇总。",
     attachCommand ? `如需附图，${reportHost ? `在派发主机 ${reportHost} 上` : ""}运行 ${attachCommand}。` : "",
     childDispatch, `不要改事项文件里这条事项的 agent:、#${approval}、#${intervention}、#${acceptance} 标记。）`,
   ].join("");
@@ -553,6 +558,7 @@ export function dispatchTask(lang, item, to, reportCommand, reportHost, reportTo
     reportTool ? `When finished, blocked, or in need of a decision, use the ${reportTool} tool to report "<task title>: <one-sentence outcome or question>". ` :
     reportCommand ? `When finished, blocked, or in need of a decision, report${reportHost ? ` on the dispatch host ${reportHost}` : ""} using ${reportCommand} "<task title>: <one-sentence outcome or question>". ` : "",
     !reportTool && reportCommand && reportHost ? "If you cannot access that host, give the user the completed command to relay. " : "",
+    "Report only to your assigned direct parent, without copying or bypassing it. If it is waiting for a person or offline, keep the report until it is available. Verify child reports and update the task, then decide whether to summarize them to your own direct parent. Do not forward them automatically. With no assigned parent, summarize to the user. ",
     attachCommand ? `To attach an image, run ${attachCommand}${reportHost ? ` on the dispatch host ${reportHost}` : ""}. ` : "",
     childDispatch + `Do not change this item's agent:, #${approval}, #${intervention}, or #${acceptance} markers in its task file.)`,
   ].join("");

@@ -334,7 +334,7 @@ test("dispatch 使用目标机器缓存和两种任务参数形式，按配置�
   const launched = JSON.parse(read(join(root, "launch.json")));
   expect(launched.argv).toEqual(worker.run);
   expect(launched.task).toContain(`在派发主机 ${hostname()} 上`);
-  expect(launched.task).toContain("hc send sample-hub");
+  expect(launched.task).toContain(join(bin, "report.js") + " sample-hub");
   expect(launched.task).toContain("继续派发");
   expect(read(join(data, "todo/demo.md"))).toContain("agent:sample-worker");
 
@@ -371,7 +371,7 @@ test("leader 派发的子会话以 leader 为父节点，并得到继续派发�
     parent: leader.address, space: "sample-project", tab: "sample-tab",
   });
   const prompt = JSON.parse(read(join(root, "launch.json"))).task;
-  expect(prompt).toContain(`hc send ${leader.address}`);
+  expect(prompt).toContain(join(bin, "report.js") + " " + leader.address);
   expect(prompt).toContain("继续派发");
 });
 
@@ -458,7 +458,7 @@ test("旧联络员标签跳过 shell，允许接替，blocked 时保留在任并
   expect(JSON.parse(read(join(root, "sent.jsonl")))).toMatchObject({ to: liaison.address });
 });
 
-test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不发送", async () => {
+test("项目级通知可找在岗中枢；派发给在岗负责人时提供直接汇报命令", async () => {
   sessions();
   save("config.json", { hubSpace: "inbox", policy: { defaultAgent: "reader" } });
   await cache(hostname(), [entry("reader")]);
@@ -470,7 +470,7 @@ test("派发后负责人退出，汇报走在岗中枢；中枢也退出时不�
   state.spaces[0].tabs.push({ terminals: [{ terminal: lead.address }] });
   writeFileSync(stateFile, JSON.stringify(state));
   expect(JSON.parse(cli("dispatch", task).out).reportTo).toBe(lead.address);
-  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("hc send owner");
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain(join(bin, "report.js") + " owner");
 
   lead.status.state = "blocked";
   writeFileSync(stateFile, JSON.stringify(state));
@@ -582,6 +582,8 @@ test("setup renders both vocabularies and reports missing, outdated and matching
     for (const event of Object.values(protocol[lang].events)) expect(all).toContain(event);
     expect(all).toContain(join(data, "custom tasks"));
     expect(first[1]).toContain(join(bin, "dispatch.js"));
+    for (const guide of [first[0], first[1], first[3]])
+      expect(guide).toContain(lang === "zh" ? "不自动转发" : "automatically");
     expect(first[3]).toContain("library");
     expect(status().skill).toEqual({ modVersion: manifest.version, renderedVersion: manifest.version, matches: true });
     expect(cli("setup", "render-skill").code).toBe(0);
@@ -1558,7 +1560,7 @@ function mapSessions(workers) {
   writeFileSync(join(root, "state.json"), JSON.stringify(state));
 }
 
-test("脑图派发按真实项目寻找最近可用的上级，原行变化或目标错位不回退到收件箱", async () => {
+test("脑图派发保留直接上级，blocked 或失效时不越级，原行变化不回退收件箱", async () => {
   const first = mapWorker("parent"), nearest = mapWorker("nearest");
   mapSessions([first, nearest]);
   await cache(hostname(), [entry("codex")]);
@@ -1577,17 +1579,92 @@ test("脑图派发按真实项目寻找最近可用的上级，原行变化或�
   const result = run();
   expect(result.code, result.err).toBe(0);
   expect(JSON.parse(result.out)).toMatchObject({ parent: "nearest", reportTo: "nearest", space: "demo", wrote: true });
-  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain("hc send nearest");
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain(join(bin, "report.js") + " nearest");
   writeFileSync(file, before);
   mapSessions([first, mapWorker("nearest", "blocked")]);
-  expect(JSON.parse(run().out).parent).toBe("parent");
+  const blocked = run();
+  expect(JSON.parse(blocked.out)).toMatchObject({ parent: "nearest", reportTo: "nearest" });
+  expect(blocked.err).toContain("blocked");
+  expect(cli("report", "nearest", "子项已完成").code).toBe(4);
+  expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
   writeFileSync(file, before);
   mapSessions([]);
-  expect(JSON.parse(run().out)).toMatchObject({ parent: null, reportTo: null });
+  const missing = run();
+  expect(JSON.parse(missing.out)).toMatchObject({ parent: null, reportTo: "nearest" });
+  expect(missing.err).toContain("不越级");
+  expect(cli("report", "nearest", "子项已完成").code).toBe(1);
+  expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
   const cross = task + " agent:sample-hub";
   writeFileSync(file, cross + "\n");
   expect(cli("dispatch", cross, "--map", "--space", "demo", "--to", "sample-hub").code).not.toBe(0);
   expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
+});
+
+test("三级事项从命令行派发只汇报给直属负责人，接收子项后自行决定上报", async () => {
+  const leader = mapWorker("leader"), parent = mapWorker("parent");
+  leader.labels["todo.role"] = "lead";
+  mapSessions([leader, parent]);
+  env.HC_TERMINAL_ID = leader.address;
+  await cache(hostname(), [entry("codex")]);
+  save("config.json", { policy: { defaultAgent: "codex" } });
+  const line = "    - [ ] 三级任务";
+  const text = "- [ ] 一级 agent:leader\n  - [ ] 二级 agent:parent\n" + line + "\n";
+  const file = join(data, "todo/demo.md");
+  writeFileSync(file, text);
+  const result = cli("dispatch", line, "--space", "demo");
+  expect(result.code, result.err).toBe(0);
+  expect(JSON.parse(result.out)).toMatchObject({ parent: "parent", reportTo: "parent", lead: "leader" });
+  const prompt = JSON.parse(read(join(root, "launch.json"))).task;
+  expect(prompt).toContain(join(bin, "report.js") + " parent");
+  expect(prompt).not.toContain(join(bin, "report.js") + " leader");
+  expect(prompt).toContain("由你自行决定是否向自己的直接上级汇总上报，不自动转发");
+  expect(cli("report", "parent", "三级任务完成").code).toBe(0);
+  expect(read(join(root, "sent.jsonl")).trim().split("\n").map(JSON.parse))
+    .toEqual([{ to: "parent", message: "三级任务完成", from: "leader" }]);
+});
+
+test.each(["idle", "blocked", "gone", "root"])("续推保留原会话直接父级（%s），不被当前 leader 改写", state => {
+  const leader = mapWorker("leader"), worker = mapWorker("assigned");
+  leader.labels["todo.role"] = "lead";
+  worker.parent = state === "root" ? null : "parent";
+  mapSessions([leader, worker, ...(["gone", "root"].includes(state) ? [] : [mapWorker("parent", state)])]);
+  env.HC_TERMINAL_ID = leader.address;
+  const line = task + " agent:assigned";
+  writeFileSync(join(data, "todo/demo.md"), line + "\n");
+  const result = cli("dispatch", line, "--space", "demo", "--to", "assigned");
+  expect(result.code, result.err).toBe(0);
+  expect(JSON.parse(result.out)).toMatchObject({ reportTo: worker.parent, continued: true });
+  const sent = read(join(root, "sent.jsonl"));
+  if (state === "root") expect(JSON.parse(sent).message).not.toContain(join(bin, "report.js"));
+  else expect(JSON.parse(sent).message).toContain(join(bin, "report.js") + " parent");
+  expect(JSON.parse(sent).message).not.toContain(join(bin, "report.js") + " leader");
+  if (["blocked", "gone"].includes(state)) {
+    const report = cli("report", "parent", "结果");
+    expect(report.code).not.toBe(0);
+    expect(report.err).toContain("保留内容");
+    expect(read(join(root, "sent.jsonl"))).toBe(sent);
+  }
+});
+
+test("汇报只发给指定上级，拒绝自身及退回 shell 的终端，不改投中枢", () => {
+  const parent = mapWorker("parent"), leader = mapWorker("leader");
+  leader.labels["todo.role"] = "lead";
+  mapSessions([parent, leader]);
+  env.HC_TERMINAL_ID = "worker";
+  save("config.json", { hubSpace: "inbox" });
+  const file = join(data, "todo/demo.md"), before = read(file);
+  expect(cli("report", "parent", "结果").code).toBe(0);
+  const sent = read(join(root, "sent.jsonl"));
+  expect(JSON.parse(sent)).toMatchObject({ to: "parent", message: "结果" });
+  expect(cli("report", "worker", "结果").code).toBe(1);
+  const state = JSON.parse(read(join(root, "state.json")));
+  Object.assign(state.terminals.find(t => t.address === "parent"), { foreground: { name: "zsh" }, status: null });
+  writeFileSync(join(root, "state.json"), JSON.stringify(state));
+  expect(cli("report", "parent", "补充").code).toBe(1);
+  expect(cli("report", "missing", "补充").code).toBe(1);
+  expect(cli("report", "parent").code).toBe(1);
+  expect(read(join(root, "sent.jsonl"))).toBe(sent);
+  expect(read(file)).toBe(before);
 });
 
 test("直接询问与回复只发给原层会话，保留 leader 待办，拒绝失效、跨项目和冒名回复", () => {

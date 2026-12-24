@@ -17,9 +17,11 @@ To attach visual evidence, run `bun '{{BIN}}/attach.js' "<current full item line
 
 ## Status and reports
 
+Each task owner reports only to the direct parent assigned during dispatch, without copying or bypassing it. Verify child reports and update the task, then decide whether to summarize them to your own direct parent. Do not forward reports automatically. If the parent is waiting for a person or offline, keep the report and retry when available. With no parent, summarize to the user. Owning a subtask does not change the project leader's role labels.
+
 The first detail line of every item is its status: `{{STATUS_LINE}}`. In one to three sentences, say where the work stands, what the user needs to do (omit this if nothing) and the next step. The user reads only this line day to day, so it must make sense without the conversation. Rewrite it after you dispatch, verify a worker's result, add or remove `{{TAG_approval}}`, `{{TAG_intervention}}` or `{{TAG_acceptance}}`, and finish acceptance cleanup. Each item has one status, rewritten in place rather than appended.
 
-Whenever you report to the user, also append `> {{REPORT_LINE}}` as a record. The panel lists reports, decisions, comments, replies, review feedback and attachments newest first under History. Do not edit the status line by hand.
+Whenever you report to your parent or the user, also append `> {{REPORT_LINE}}` as a record. The panel lists reports, decisions, comments, replies, review feedback and attachments newest first under History. Do not edit the status line by hand.
 
 ```sh
 bun '{{BIN}}/item.js' status "<current full item line>" --space "<project>" [--nth N] "<status>"

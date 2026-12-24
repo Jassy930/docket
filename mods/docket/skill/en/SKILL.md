@@ -31,6 +31,8 @@ Use `{{TAG_research}}` for a research item or `{{TAG_hub}}` to ask the hub to co
 
 A project leader coordinates work. A liaison explains decisions. The hub handles tasks across projects. Give the appointed session the full path to its rendered guide under `{{SKILL_DIR}}/roles/` (`leader.md`, `liaison.md` or `hub.md`). Workers receive the task, reporting instructions when an owner is available, and marker rules from dispatch.
 
+Each session reports only to its direct parent. Verify child reports and update the task, then decide whether to summarize them one level up. Do not forward automatically or bypass the parent. Keep reports while the parent is unavailable and retry later. With no parent, summarize to the user.
+
 After user acceptance, the owner rereads the checked item, wraps up its work and checks dependent tasks as described in `{{SKILL_DIR}}/roles/leader.md`. For hc, first run `hc --skill`.
 
 ## Choosing an agent

@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { add, addComment, parse, resolveComments, toggle, unflag } from "../todo.js";
-import { attachmentLine, protocol, threadEntry, threadHeading, ui } from "../i18n.js";
+import { attachmentLine, dispatchTask, protocol, threadEntry, threadHeading, ui } from "../i18n.js";
+
+test.each(["zh", "en"])("%s 派发正文只向直接上级汇报，由接收者决定继续上报", lang => {
+  const item = parse("- [ ] Task")[0];
+  const text = dispatchTask(lang, item, null, 'bun report.js parent', null, null, null, 'bun dispatch.js', 'demo');
+  for (const word of lang === "zh" ? ["只向此次指定的直接上级汇报", "自行决定", "不自动转发", "不抄送或越级"]
+    : ["Report only to your assigned direct parent", "decide whether", "Do not forward them automatically", "without copying or bypassing"])
+    expect(text).toContain(word);
+  expect(text).toContain("bun report.js parent");
+  expect(text).not.toContain("\n");
+});
 
 test("双语附图保留说明中的分隔符，按缩进归属，不占用 prompt 或对话", () => {
   const a = { date: "2030-02-03", source: "worker", caption: "A · B", path: "album/first proof.png" };
