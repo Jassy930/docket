@@ -650,7 +650,7 @@ async function testPanel(host = {}, ui = {}) {
   mock.module("herdr", () => ({
     theme: null, appHome: null, window: null, settings: () => ({ zoom: 1 }), knownAgents: null, readTextFile: null, writeTextFile: null,
     watchFolder: null, checking: () => false, notify: null, setBadge: null, props: null, closeOverlay: null,
-    shared: null, setShared: null, focused: null, spaces: null, agents: null, run: null, hc: null,
+    shared: null, setShared: null, focused: null, spaces: null, panes: null, agents: null, run: null, hc: null,
     exec: (program, args, { cwd }) => {
       const r = Bun.spawnSync([program, ...args], { cwd, env });
       return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
@@ -1032,7 +1032,7 @@ function fakeElements() {
   return { ids, el, ui: { div: make, image: make, v_flex: make, h_flex: make, ScrollHandle: { new: make }, Input: { new: make }, InputState: { new: make } } };
 }
 const fakeHost = { spaces: () => [], agents: () => [], shared: () => null, setShared() {}, focused: () => null, props: () => null,
-  checking: () => false, run() {} };
+  checking: () => false, theme: () => theme, run() {} };
 const theme = new Proxy({}, { get: () => "#000" });
 // 测试里不跑 init，补上渲染要读的字段。
 async function renderablePanel() {
@@ -1093,11 +1093,14 @@ async function mapPanel(text, host = {}) {
   let value = "";
   panel.treeInput = { value: () => value, set_value: t => { value = t; }, focus() {}, set_selected_range() {} };
   panel.treeFocus = { focus() {} };
-  panel.files = new Map([["_inbox.md", text]]);
+  Object.assign(panel, { ready: true, board: true, tree: host.props?.()?.view !== "projects",
+    busy: new Set(), processOpen: new Set(), config: { policy: {} }, projectScroll: make(), detailScroll: make(),
+    files: new Map([["_inbox.md", text]]) });
   panel.setLanguage("zh");
-  const { renderTree, addTreeTask } = await import("../tree.js");
+  const { addTreeTask } = await import("../tree.js");
   const cx = { notify() {}, stop_propagation() {}, spawn: fn => { panel.writing = fn(cx); } };
-  const render = () => { handlers.clear(); renderTree(panel); };
+  const render = () => { handlers.clear(); panel.render(cx); };
+  const click = id => { handlers.get(id).on_click({}, cx); render(); };
   const fire = (id, event = "on_click", e = {}) => handlers.get("map-" + id)[event](e, cx);
   const pointer = (i, event, count = 1) => {
     const { layout, camera, w, h } = panel.treeMap;
@@ -1107,9 +1110,69 @@ async function mapPanel(text, host = {}) {
     fire("canvas", event, { local_position: { x: x * 1.25, y: y * 1.25 }, click_count: count, pressed_button: "left" });
   };
   render();
-  return { panel, render, fire, pointer, submit: () => addTreeTask(panel, cx),
+  return { panel, render, click, fire, pointer, submit: () => addTreeTask(panel, cx),
     restore: () => { if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; } };
 }
+
+test("进展和脑图在原页切换，跟随筛选或手选事项，保留草稿并响应侧栏跳转", async () => {
+  const calls = [];
+  let request;
+  const { panel, render, click, fire, restore } = await mapPanel("- [ ] 收件箱 #待验收 id:inbox", {
+    props: () => ({ view: "projects" }), focused: () => ({ space: "s", tab: "board" }),
+    spaces: () => [{ id: "s", name: "demo", active: true, tabs: [{ id: "board", name: "项目进展" }] }],
+    panes: () => [{ tab: "board", mod: "docket" }],
+    shared: () => request, setShared: (_, value) => { request = value; },
+    run: (...args) => calls.push(args),
+  });
+  try {
+    panel.files.set("demo.md", "- [ ] 发布 id:release");
+    render();
+    expect(panel.selected).toBe("id:inbox");
+    panel.bulk = { file: "_inbox.md" };
+    click("view-map");
+    expect(panel.treeMap.file).toBe("demo.md");
+    expect(panel.bulk).toBeNull();
+    click("view-progress");
+    click("row-0");
+    click("view-map");
+    expect(panel.treeMap.file).toBe("_inbox.md");
+    click("view-progress");
+    click("card-demo");
+    click("view-map");
+    expect(panel.treeMap.file).toBe("demo.md");
+    fire("plus");
+    const { w, h, camera } = panel.treeMap;
+    click("view-progress");
+    click("view-map");
+    fire("canvas", "on_size_change", { width: w * 1.25, height: h * 1.25 });
+    expect(panel.treeMap.camera).toEqual(camera);
+    fire("new");
+    panel.treeInput.set_value("未写完");
+    click("view-progress");
+    expect(panel.projectPick).toBe("demo");
+    click("card--");
+    click("view-map");
+    expect(panel.treeMap.file).toBe("demo.md");
+    expect(panel.treeInput.value()).toBe("未写完");
+    fire("cancel");
+    click("view-progress");
+    click("view-map");
+    expect(panel.treeMap.file).toBe("_inbox.md");
+    expect(calls).toEqual([]);
+    panel.openProjects("id:release");
+    render();
+    expect(panel.tree).toBe(false);
+    expect(panel.selected).toBe("id:release");
+    expect(panel.projectPick).toBe("demo");
+    click("view-map");
+    expect(panel.treeMap.file).toBe("demo.md");
+    panel.openProjects();
+    render();
+    expect(panel.tree).toBe(false);
+    expect(request).toBeNull();
+    expect(calls).toEqual(Array(2).fill(["tab.select", { id: "board" }]));
+  } finally { restore(); }
+});
 
 test("练习图的拖放、折叠、改名、Tab 拆分与缩放不写入项目", async () => {
   const { panel, render, fire, pointer, submit, restore } = await mapPanel("");

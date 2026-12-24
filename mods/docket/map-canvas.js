@@ -107,7 +107,7 @@ export function canvas(v, m, actions) {
   const board = div().id("map-canvas").relative().flex_1().min_h(0).w_full().overflow_hidden()
     .bg("#0e1524").cursor_grab().when(!m.draft, el => el.track_focus(v.treeFocus))
     .on_size_change((size, cx) => {
-      if (!size.width || !size.height) return;
+      if (!size.width || !size.height || (m.w === size.width / unit && m.h === size.height / unit)) return;
       m.w = size.width / unit;
       m.h = size.height / unit;
       fit(m);

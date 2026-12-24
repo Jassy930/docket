@@ -5,12 +5,12 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   theme, appHome, knownAgents, readTextFile, writeTextFile, watchFolder, checking, notify, setBadge,
-  props, setShared, closeOverlay, focused, spaces, agents, run, exec, hc,
+  props, shared, setShared, closeOverlay, focused, spaces, panes, agents, run, exec, hc,
 } from "herdr";
 import { parseFile, projectFile, toggle, acceptMany, acceptSnapshot, acceptFiles, remove, unflag, setAgent, addComment, add, ymd, isDue, dueLabel, slug, keyOf, itemViews, pendingPriority, summary } from "./todo.js";
 import { installedAgents, refreshAgentCache } from "./agents.js";
 import { renderProjects, SAMPLE } from "./projects.js";
-import { addTreeTask, renderTree } from "./tree.js";
+import { addTreeTask, openMap, renderTree } from "./tree.js";
 import { ui, protocol, tags, kinds, localTag, wakeMessages } from "./i18n.js";
 
 const MOD_NAME = "docket";
@@ -28,13 +28,13 @@ export default class Todo extends View {
   init(_props, cx) {
     this.overlay = props()?.overlay ?? null; // 有值 = 快速新增弹窗
     const view = props()?.view ?? null;
-    this.board = view === "projects"; // 项目进展 tab：只显示和操作
+    this.board = view === "projects" || view === "tree";
     this.tree = view === "tree";
     if (this.board || checking()) {
       this.projectScroll = ScrollHandle.new();
       this.detailScroll = ScrollHandle.new();
+      this.treeFocus = cx.focus_handle();
     }
-    if (this.tree || checking()) this.treeFocus = cx.focus_handle();
     this.isPanel = !this.overlay && !view; // 只有侧栏负责角标、提醒、归档；带任何 view 的副本都不算
     this.ages = new Map(); // agent 地址 → { status, ms }：hc 记录的最近一次状态变化时间
     this.agePending = new Set();
@@ -394,15 +394,25 @@ export default class Todo extends View {
           this.bulk = armed ? { file: it.file, snapshot: acceptSnapshot(all.filter((x) => x.file === it.file)) } : null;
           return v_flex().id(`check-groups-${armed}`).children(this.groups(t, itemViews(all, this.today).project, all, { spaces: spaces(), agents: new Map() }));
         };
-        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), renderTree(this), this.renderQuick(t)]);
+        return v_flex().id(`check-${lang}`).children([this.renderPanel(t), groups(false), groups(true), renderProjects(this, t), renderTree(this, t), this.renderQuick(t)]);
       }));
     }
     if (this.loadError) return div().p(16).text_color(t.blocked).child(this.ui.loadError(this.loadError));
     if (!this.ready) return div().p(16).text_color(t.dim).child("…");
+    // 侧栏复用的进展 tab 可能正显示脑图。布局会保留 props.jump，只消费本次点击的请求。
+    const request = this.board &&
+      /** @type {{key: string | null, tab: string | null, space: string | null} | null} */ (shared("docket.projectJump"));
+    let jump;
+    if (request && (!request.space || focused()?.space === request.space) &&
+      (request.tab ? focused()?.tab === request.tab : props()?.jump === request.key)) {
+      this.switchView(false);
+      jump = request.key;
+      setShared("docket.projectJump", null);
+    }
     this.refreshAges(cx);
     if (this.overlay) return this.renderQuick(t);
-    if (this.board) return renderProjects(this, t);
-    if (this.tree) return renderTree(this);
+    if (this.tree) return renderTree(this, t);
+    if (this.board) return renderProjects(this, t, jump);
     if (!this.isPanel) return div().p(16).text_color(t.dim).child(this.ui.unknownView);
     return this.renderPanel(t);
   }
@@ -494,11 +504,34 @@ export default class Todo extends View {
         .child(this.ui.quickHint(sp?.name)));
   }
 
+  switchView(tree, file = null) {
+    this.bulk = this.hovered = this.picking = null;
+    const m = this.treeMap;
+    if (m) { m.menu = false; m.drag = null; }
+    // 未提交的草稿仍属于原图，切回时先让用户保存或取消。
+    if (tree && !m?.draft) {
+      if (file && file !== m?.file && this.files.has(file)) openMap(this, file);
+      this.mapTarget = null;
+    }
+    this.tree = tree;
+  }
+
+  viewTabs(t, tree, file = null) {
+    const option = (map, label) => h_flex().id(map ? "view-map" : "view-progress").h(28).px(11)
+      .items_center().rounded(6).text_size(13).font_semibold()
+      .when(tree === map, el => el.bg(t.accent).text_color(t.background))
+      .when(tree !== map, el => el.text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { this.switchView(map, file); cx.notify(); })).child(label);
+    return h_flex().flex_none().p(3).gap(2).rounded(9).bg(t.raised)
+      .child(option(false, this.ui.projects)).child(option(true, this.ui.mapTitle));
+  }
+
   openProjects(key) {
     const names = [ui.zh.projects, ui.en.projects, `${ui.zh.projects} / ${ui.en.projects}`];
     const space = currentSpace();
-    const tab = space?.tabs.find(t => names.includes(t.name));
-    if (key) setShared("docket.projectJump", { key, tab: tab?.id ?? null, space: space?.id ?? null });
+    const allPanes = panes();
+    const tab = space?.tabs.find(t => names.includes(t.name) && allPanes.some(p => p.tab === t.id && p.mod === MOD_NAME));
+    if (key || tab) setShared("docket.projectJump", { key: key ?? null, tab: tab?.id ?? null, space: space?.id ?? null });
     if (tab) run("tab.select", { id: tab.id });
     else run("tab.new", { mod: MOD_NAME, props: { view: "projects", ...(key && { jump: key }) }, name: this.ui.projects });
   }

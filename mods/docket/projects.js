@@ -3,7 +3,7 @@
 import { tags, kinds, roles, localTag, promptLine, threadEntry, threadHeading } from "./i18n.js";
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, spaces, agents, focused, shared, setShared, props, appHome, exec, notify, window as hostWindow } from "herdr";
+import { run, spaces, agents, appHome, exec, notify, window as hostWindow } from "herdr";
 import {
   slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, projectJump, attachmentDir, summary, timeline,
   acceptFiles,
@@ -59,20 +59,17 @@ function agentMini(v, t, addr, m) {
   return div().flex_shrink_0().text_size(11.5).text_color(color).child(`● ${addr} ${word}${age.text ? ` ${age.text}` : ""}`);
 }
 
-export function renderProjects(v, t) {
+export function renderProjects(v, t, jumpKey = null) {
   const m = model(v.items());
   const groups = new Map();
   m.all.forEach((it, i) => groups.set(it.group, [...(groups.get(it.group) ?? []), i]));
   const rankOf = new Map(m.spaces.map((sp, i) => [slug(sp.name), sp.active ? -1 : i]));
   const rank = (k) => (k === null ? Infinity : rankOf.get(k) ?? 1e6);
-  // 新 tab 的 props 会保存在布局里；只在本次点击的共享请求仍在时消费它。
-  const request = v.board && shared("docket.projectJump");
-  let jump;
-  if (request && (request.tab ? focused()?.tab === request.tab :
-    props()?.jump === request.key && (!request.space || focused()?.space === request.space))) {
-    jump = projectJump(m.all, request.key, v.projectPick);
-    setShared("docket.projectJump", null);
-    if (jump) { v.selected = jump.selected; v.projectPick = jump.projectPick; }
+  const jump = jumpKey && projectJump(m.all, jumpKey, v.projectPick);
+  if (jump) {
+    v.selected = jump.selected;
+    v.projectPick = jump.projectPick;
+    v.mapTarget = m.all[jump.index].file;
   }
   // 默认选中只做一次：第一条需要你处理的，没有就第一条推进中的。之后选中的事项不见了也不自动换，免得误操作。
   // 新开 tab 的第一次渲染往往在 事项读完之前，那时不做，等有数据了再做。
@@ -85,6 +82,10 @@ export function renderProjects(v, t) {
   const keys = [...groups.keys()].filter(k => groups.get(k).some(i => !m.all[i].done || i === sel))
     .sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
   const pick = keys.includes(v.projectPick) ? v.projectPick : undefined;
+  // 默认检视项可能来自别的项目。脑图跟随筛选、手选事项或当前空间。
+  let target = pick;
+  if (target === undefined && !v.mapTarget && !v.treeMap) target = keys[0];
+  const file = target === undefined ? v.mapTarget : m.all[groups.get(target)[0]].file;
   v.keepBulk(acceptFiles(m.all, pick));
   // 悬停：那一行的全部上游和下游，其余的淡化。
   const hov = v.hovered ? m.all.findIndex((it) => keyOf(it) === v.hovered) : -1;
@@ -109,7 +110,7 @@ export function renderProjects(v, t) {
   }
   return v_flex().id("projects").size_full().bg(t.background).text_color(t.foreground).text_size(13)
     .child(h_flex().px(16).pt(14).pb(12).gap(10).items_start().flex_wrap()
-      .child(div().pt(6).mr(6).text_size(15).font_semibold().child(v.ui.projects))
+      .child(v.viewTabs(t, false, file))
       .children(keys.map((k) => card(v, t, k, groups.get(k), m, k === pick))))
     .child(h_flex().flex_1().min_h(0).border_t(1).border_color(t.border)
       .child(v_flex().id("pp-left").flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.projectScroll).px(10).pb(10).gap(1)
@@ -183,7 +184,7 @@ function row(v, t, i, m, sel, related) {
     .border_l_2().border_color(on || related?.has(i) ? t.accent : on ? t.selected : t.background)
     .bg(on ? t.selected : t.background).hover((s) => s.bg(on ? t.selected : t.hover))
     .when(Boolean(related) && !related.has(i), (el) => el.opacity(0.35))
-    .on_click((_e, cx) => { v.selected = key; cx.notify(); })
+    .on_click((_e, cx) => { v.selected = key; v.mapTarget = it.file; cx.notify(); })
     .on_hover((hovered, cx) => {
       const next = hovered ? key : v.hovered === key ? null : v.hovered;
       if (next !== v.hovered) { v.hovered = next; cx.notify(); }
@@ -208,7 +209,7 @@ function row(v, t, i, m, sel, related) {
 function link(v, t, k, m, prefix, indent = 0) {
   const it = m.all[k];
   return h_flex().id(`${prefix}-${k}`).pl(indent * 16).py(3).gap(6).items_center().rounded(4).cursor_pointer()
-    .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { v.selected = keyOf(it); cx.notify(); })
+    .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { v.selected = keyOf(it); v.mapTarget = it.file; cx.notify(); })
     .child(stateIcon(t, m.shown[k]))
     .child(div().flex_1().min_w(0).truncate().text_color(it.done ? t.dim : t.foreground).when(it.done, (el) => el.line_through()).child(it.title))
     .when(Boolean(it.agent), (el) => el.child(agentMini(v, t, it.agent, m)));

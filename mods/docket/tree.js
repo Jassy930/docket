@@ -19,7 +19,7 @@ const practice = {
 const fileName = (ui, file) => !file ? ui.mapDemo : file === "_inbox.md" ? ui.noSpace : file.slice(0, -3);
 const after = (items, i) => i < 0 ? items.length : i + 1 + subProgress(items, i).total;
 
-function openMap(v, file) {
+export function openMap(v, file) {
   const [name, ...topics] = practice[v.lang];
   if (!file) v.practice ??= topics.map(([topic, ...kids], k) =>
     "- [ ] " + topic + "\n" + kids.map((kid, j) => (k < 3 && !j ? "  - [x] " : "  - [ ] ") + kid + "\n").join("")).join("");
@@ -52,7 +52,7 @@ function refresh(v, previous, text, selected = -1) {
 function cancel(v, m, cx) {
   m.draft = m.notice = null;
   v.treeInput.set_value("");
-  v.treeFocus.focus();
+  if (v.tree) v.treeFocus.focus();
   cx.notify();
 }
 
@@ -118,7 +118,7 @@ function button(id, label, click, primary = false) {
     .on_click((_e, cx) => click(cx)).child(label);
 }
 
-function header(v, m) {
+function header(v, m, t) {
   const u = v.ui;
   const fold = (cx, all) => {
     if (m.draft) return;
@@ -130,19 +130,20 @@ function header(v, m) {
     cx.notify();
   };
   return h_flex().h(58).flex_none().px(16).gap(8).items_center().border_b_1().border_color("#26324a")
-    .when(m.w > 680, e => e.child(div().text_size(15).font_semibold().mr(6).child(u.mapTitle)))
+    .child(v.viewTabs(t, true))
     .child(button("projects", fileName(u, m.file) + "  ▾", cx => {
       if (!m.draft) { m.menu = !m.menu; cx.notify(); }
     }).max_w(200).overflow_hidden().tooltip(u.mapProject))
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(m.file ? "#96a8c5" : "#e9be81")
       .child(m.file ? u.treeCount(m.items.length, m.items.filter(i => i.done).length) : u.mapTemporary))
-    .when(m.w > 550, e => e.child(button("collapse", u.mapFold, cx => fold(cx, true)))
+    .when(m.w > 760, e => e.child(button("collapse", u.mapFold, cx => fold(cx, true)))
       .child(button("expand", u.mapExpand, cx => fold(cx, false))))
     .child(button("new", "＋ " + u.treeAddTop, cx => startInput(v, m, cx, -1), true));
 }
 
 function picker(v, m) {
-  return v_flex().id("map-picker").absolute().left(m.w > 680 ? 98 : 16).top(50).w(226)
+  const left = Math.min(v.lang === "zh" ? 180 : 232, Math.max(0, m.w - 238));
+  const list = v_flex().id("map-picker").w(226)
     .max_h(Math.max(100, m.h - 16)).p(6).gap(2).bg("#1a263b").border_1().border_color("#354660").rounded(10)
     .shadow_lg().overflow_y_scrollbar().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_mouse_down_out((_e, cx) => { m.menu = false; cx.notify(); })
@@ -154,6 +155,8 @@ function picker(v, m) {
           m.menu = false;
           cx.notify();
         }).child(div().truncate().child(fileName(v.ui, file)))));
+  // 滚动条自带外层容器，绝对定位必须放在它外面。
+  return div().absolute().left(left).top(50).child(list);
 }
 
 function details(v, m) {
@@ -204,7 +207,7 @@ function footer(v, m) {
       .child(button("fit", u.mapFit, cx => { fit(m, true); cx.notify(); })));
 }
 
-export function renderTree(v) {
+export function renderTree(v, t) {
   if (!v.treeMap) {
     const space = spaces().find(s => s.id === focused()?.space);
     const file = projectFile(space?.name);
@@ -226,7 +229,7 @@ export function renderTree(v) {
   const live = new Map(agents().map(a => [a.address, a.status]));
   m.states = effectiveStates(m.items, m.items.map((it, i) => progressState(it, live.get(it.agent), m.unmet[i])));
   return v_flex().id("tree-view").relative().size_full().overflow_hidden().bg("#121c2e").text_color("#e1eafa").text_size(13)
-    .child(header(v, m))
+    .child(header(v, m, t))
     .child(canvas(v, m, {
       input: (cx, i, rename) => startInput(v, m, cx, i, rename),
       move: (cx, from, to) => relocate(v, m, cx, from, to),
