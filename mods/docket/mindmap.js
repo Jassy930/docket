@@ -2,7 +2,8 @@
 import { mindmap } from "./vendor/hierarchy.js";
 import { treeShape } from "./todo.js";
 
-export const colors = ["#b89aff", "#71baff", "#58d4ba", "#fa99b6", "#ffc477", "#a4db87", "#80d5f4", "#f89987"];
+// 布局会跨帧复用，只保存主题色名，绘制时再取当前颜色。
+export const colors = ["accent", "ansi6", "ansi5", "ansi2", "ansi3", "ansi1", "muted"];
 
 function textWidth(title, size) {
   let width = 0;

@@ -519,7 +519,7 @@ export default class Todo extends View {
   viewTabs(t, tree, file = null) {
     const option = (map, label) => h_flex().id(map ? "view-map" : "view-progress").h(28).px(11)
       .items_center().rounded(6).text_size(13).font_semibold()
-      .when(tree === map, el => el.bg(t.accent).text_color(t.background))
+      .when(tree === map, el => el.bg(t.accent).text_color(t.accent_foreground))
       .when(tree !== map, el => el.text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.switchView(map, file); cx.notify(); })).child(label);
     return h_flex().flex_none().p(3).gap(2).rounded(9).bg(t.raised)

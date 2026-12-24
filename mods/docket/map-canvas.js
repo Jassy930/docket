@@ -1,7 +1,8 @@
-import { div, PathBuilder } from "gpui-kit";
+import { Background, div, PathBuilder } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { settings } from "herdr";
 import { canDrop, hitNode, layoutMap, zoomAt } from "./mindmap.js";
+import { stateIcon } from "./projects.js";
 
 const paint = (path, color) => window.paint_path(path.build(), color).absolute().left(0).top(0).size_full();
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
@@ -23,14 +24,14 @@ export function arrange(m, reveal = -1) {
   c.y = clamp(c.y, -m.h / 2 + 16 - n.y * c.z, m.h / 2 - 16 - (n.y + n.height) * c.z);
 }
 
-function grid(m) {
-  const dots = PathBuilder.stroke(1.35).dash_array([1.35, 22.65]);
+function grid(m, t) {
+  const dots = PathBuilder.stroke(1.2).dash_array([1.2, 22.8]);
   const { x, y } = m.camera;
   for (let row = y % 24; row < m.h; row += 24) dots.move_to(x % 24 - 24, row).line_to(m.w, row);
-  return paint(dots, "#263249");
+  return paint(dots, Background.solid(t.border).opacity(0.7));
 }
 
-function branches(nodes, z) {
+function branches(nodes, z, t) {
   const layers = new Map(), placed = new Map();
   for (const n of nodes) {
     placed.set(n.i, n);
@@ -38,9 +39,10 @@ function branches(nodes, z) {
     const p = placed.get(n.parent), s = n.side;
     const x = p.x + (s === 1 ? p.width : 0), y = p.y + p.height * (p.i < 0 ? 0.5 : 1);
     const endX = n.x + (s === 1 ? 0 : n.width), endY = n.y + n.height;
-    const key = n.color + n.depth;
+    const key = n.color + ":" + n.depth;
     if (!layers.has(key)) layers.set(key, {
-      path: PathBuilder.stroke(Math.max(0.8, (n.depth === 1 ? 2.7 : n.depth === 2 ? 1.9 : 1.45) * z)), color: n.color,
+      path: PathBuilder.stroke(Math.max(0.8, (n.depth === 1 ? 2.5 : n.depth === 2 ? 1.8 : 1.4) * z)),
+      color: Background.solid(t[n.color]).opacity(n.depth === 1 ? 0.8 : 0.6),
     });
     const mid = (x + endX) / 2;
     layers.get(key).path.move_to(x, y).cubic_bezier_to(endX, endY, mid, y, mid, endY)
@@ -49,24 +51,19 @@ function branches(nodes, z) {
   return [...layers.values()].map(({ path, color }) => paint(path, color));
 }
 
-const stateColor = { active: "#54e0bc", review: "#c5a4ff", waiting: "#ffc475", blocked: "#ff8292", paused: "#98adca" };
-
-function topic(v, m, n, z) {
+function topic(v, m, n, z, t) {
   const selected = m.selected === n.i && n.i >= 0;
   const target = m.drag?.over === n.i;
   const box = h_flex().id("map-node-" + n.i).absolute().left(n.x).top(n.y).w(n.width).h(n.height)
     .items_center().text_size(n.size * z).cursor_pointer().tooltip(n.label);
-  if (n.i < 0) return box.justify_center().px(10 * z).rounded(n.height / 2).bg(target ? "#397e70" : "#294476")
-    .border_1().border_color(target ? "#63ffdc" : "#729ee5").text_color("#f1f6ff").font_semibold()
+  if (n.i < 0) return box.justify_center().px(10 * z).rounded(8 * z).bg(target ? t.selected : t.surface)
+    .border_1().border_color(target ? t.done : t.accent).text_color(t.foreground).font_semibold()
     .child(div().truncate().child(n.label));
 
   const item = m.items[n.i], folded = m.folded.has(n.i);
-  const state = m.states[n.i], status = stateColor[state];
-  const marker = item.done ? div().text_size(12 * z).text_color("#69d9b1").child("✓") :
-    div().size(7 * z).rounded_full().border_1().border_color(status || n.color).bg(status || "#101727");
   const toggle = () => div().id("map-fold-" + n.i).flex_none().size(20 * z).rounded_full()
-    .flex().items_center().justify_center().bg(n.color + (folded ? "34" : "16"))
-    .text_size(11 * z).text_color(n.color).child(folded ? String(n.count) : "−")
+    .flex().items_center().justify_center().bg(folded ? t.selected : t.raised)
+    .text_size(11 * z).text_color(folded ? t.accent : t.muted).child(folded ? String(n.count) : "−")
     .tooltip(v.ui.mapToggle).on_mouse_down("left", (_e, cx) => {
       cx.stop_propagation();
       if (m.draft) return;
@@ -78,18 +75,19 @@ function topic(v, m, n, z) {
       v.treeFocus.focus();
       cx.notify();
     });
-  return box.px(6 * z).gap(6 * z).rounded(6 * z)
-    .when(selected || target, el => el.bg(target ? "#226355" : n.color + "28"))
-    .when(!selected && !target, el => el.hover(s => s.bg(n.color + "18")))
+  return box.px(4 * z).gap(5 * z).rounded(6 * z)
+    .when(target, el => el.bg(t.raised).border_1().border_color(t.done))
+    .when(selected && !target, el => el.bg(t.selected).border_l_2().border_color(t.accent))
+    .when(!selected && !target, el => el.hover(s => s.bg(t.hover)))
     .when(m.drag?.moving && m.drag.from === n.i, el => el.opacity(0.45))
     .when(n.side < 0 && n.count > 0, el => el.child(toggle()))
-    .child(marker.flex_none())
-    .child(div().flex_1().min_w(0).truncate().text_color(item.done ? "#93a2bc" : "#e5edff")
+    .child(stateIcon(t, m.states[n.i]).w(12 * z).text_size(12 * z))
+    .child(div().flex_1().min_w(0).truncate().text_color(item.done ? t.muted : t.foreground)
       .when(n.depth === 1, el => el.font_semibold()).child(n.label))
     .when(n.side > 0 && n.count > 0, el => el.child(toggle()));
 }
 
-export function canvas(v, m, actions) {
+export function canvas(v, m, t, actions) {
   const unit = Number(settings().zoom) || 1;
   const { x, y, z } = m.camera;
   const nodes = m.layout.nodes.map(n => ({ ...n, width: n.width * z, height: n.height * z,
@@ -105,7 +103,7 @@ export function canvas(v, m, actions) {
     m.camera = zoomAt(m.camera, m.camera.z * factor, p ? p.x - m.w / 2 : 0, p ? p.y - m.h / 2 : 0);
   };
   const board = div().id("map-canvas").relative().flex_1().min_h(0).w_full().overflow_hidden()
-    .bg("#0e1524").cursor_grab().when(!m.draft, el => el.track_focus(v.treeFocus))
+    .bg(t.background).cursor_grab().when(!m.draft, el => el.track_focus(v.treeFocus))
     .on_size_change((size, cx) => {
       if (!size.width || !size.height || (m.w === size.width / unit && m.h === size.height / unit)) return;
       m.w = size.width / unit;
@@ -161,13 +159,13 @@ export function canvas(v, m, actions) {
       }
       cx.notify();
     })
-    .child(grid(m)).children(branches(nodes, z))
+    .child(grid(m, t)).children(branches(nodes, z, t))
     .children(nodes.filter(n => n.x < m.w && n.y < m.h && n.x + n.width > 0 && n.y + n.height > 0)
-      .map(n => topic(v, m, n, z)));
+      .map(n => topic(v, m, n, z, t)));
   if (m.drag?.point) {
     const { start, point, over } = m.drag;
     board.child(paint(PathBuilder.stroke(2).dash_array([5, 4]).move_to(start.x, start.y).line_to(point.x, point.y),
-      over === undefined ? "#91a6c7" : "#65ebc8"));
+      over === undefined ? t.muted : t.done));
   }
   return board;
 }

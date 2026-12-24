@@ -2,6 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
 import { spaces, focused, agents } from "herdr";
+import { localTag, tags } from "./i18n.js";
 import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState, projectFile,
   renameItem, subProgress, toggle, treeContext, unmetDeps, ymd } from "./todo.js";
 import { initialFolds, zoomAt } from "./mindmap.js";
@@ -111,10 +112,11 @@ function relocate(v, m, cx, from, to) {
   commit(v, m, cx, next, at > from ? at - (after(items, from) - from) : at);
 }
 
-function button(id, label, click, primary = false) {
-  return h_flex().id("map-" + id).flex_none().px(10).h(30).items_center().justify_center().rounded(7)
-    .cursor_pointer().text_size(12).text_color(primary ? "#101e37" : "#c2cee3")
-    .bg(primary ? "#94baff" : "#1b273c").hover(s => s.bg(primary ? "#bad5ff" : "#2b3d58"))
+function button(t, id, label, click, primary = false) {
+  return h_flex().id("map-" + id).flex_none().px(10).h(30).items_center().justify_center().rounded(6)
+    .cursor_pointer().text_size(13)
+    .when(primary, el => el.font_semibold().bg(t.accent).text_color(t.accent_foreground).hover(s => s.opacity(0.85)))
+    .when(!primary, el => el.border_1().border_color(t.border).text_color(t.foreground).hover(s => s.bg(t.hover)))
     .on_click((_e, cx) => click(cx)).child(label);
 }
 
@@ -129,28 +131,28 @@ function header(v, m, t) {
     arrange(m);
     cx.notify();
   };
-  return h_flex().h(58).flex_none().px(16).gap(8).items_center().border_b_1().border_color("#26324a")
+  return h_flex().h(58).flex_none().px(16).gap(8).items_center().border_b_1().border_color(t.border)
     .child(v.viewTabs(t, true))
-    .child(button("projects", fileName(u, m.file) + "  ▾", cx => {
+    .child(button(t, "projects", fileName(u, m.file) + "  ▾", cx => {
       if (!m.draft) { m.menu = !m.menu; cx.notify(); }
     }).max_w(200).overflow_hidden().tooltip(u.mapProject))
-    .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(m.file ? "#96a8c5" : "#e9be81")
+    .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(m.file ? t.muted : t.working)
       .child(m.file ? u.treeCount(m.items.length, m.items.filter(i => i.done).length) : u.mapTemporary))
-    .when(m.w > 760, e => e.child(button("collapse", u.mapFold, cx => fold(cx, true)))
-      .child(button("expand", u.mapExpand, cx => fold(cx, false))))
-    .child(button("new", "＋ " + u.treeAddTop, cx => startInput(v, m, cx, -1), true));
+    .when(m.w > 760, e => e.child(button(t, "collapse", u.mapFold, cx => fold(cx, true)))
+      .child(button(t, "expand", u.mapExpand, cx => fold(cx, false))))
+    .child(button(t, "new", "＋ " + u.treeAddTop, cx => startInput(v, m, cx, -1), true));
 }
 
-function picker(v, m) {
+function picker(v, m, t) {
   const left = Math.min(v.lang === "zh" ? 180 : 232, Math.max(0, m.w - 238));
   const list = v_flex().id("map-picker").w(226)
-    .max_h(Math.max(100, m.h - 16)).p(6).gap(2).bg("#1a263b").border_1().border_color("#354660").rounded(10)
+    .max_h(Math.max(100, m.h - 16)).p(6).gap(2).bg(t.popover).border_1().border_color(t.border).rounded(8)
     .shadow_lg().overflow_y_scrollbar().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_mouse_down_out((_e, cx) => { m.menu = false; cx.notify(); })
     .children([null, ...v.files.keys()].map((file, k) =>
       h_flex().id("map-file-" + k).h(31).px(10).items_center().flex_none().rounded(6).cursor_pointer()
-        .when(file === m.file, el => el.bg("#30456b").text_color("#accdff"))
-        .hover(s => s.bg("#334662")).on_click((_e, cx) => {
+        .when(file === m.file, el => el.bg(t.selected).text_color(t.accent))
+        .hover(s => s.bg(t.hover)).on_click((_e, cx) => {
           if (file !== m.file) openMap(v, file);
           m.menu = false;
           cx.notify();
@@ -159,52 +161,54 @@ function picker(v, m) {
   return div().absolute().left(left).top(50).child(list);
 }
 
-function details(v, m) {
+function details(v, m, t) {
   const i = m.selected, item = m.items[i], u = v.ui;
   if (!item || m.drag?.point || m.notice) return div().flex_1().min_w(0).truncate()
-    .text_color(m.notice ? "#ffc477" : "#9aaecb")
+    .text_color(m.notice ? t.working : t.muted)
     .child(m.notice || (m.drag?.point ? u.mapDrop : m.items.length ? u.treeHint : u.treeEmpty));
   const { previous, next, parent } = treeContext(m.items, i);
   const { done, total } = subProgress(m.items, i);
-  const meta = [u.states[m.states[i]], total ? done + "/" + total : "", item.agent, item.due,
-    ...item.flags, ...item.tags].filter(Boolean).join("  ·  ");
+  const state = m.states[i];
+  const flags = item.flags.filter(f => state !== "review" || f !== tags.acceptance);
+  const labels = [...flags, ...item.tags].map(tag => localTag(tag, v.lang));
+  const meta = [u.states[state], total ? done + "/" + total : "", item.agent, item.due, ...labels].filter(Boolean).join("  ·  ");
   const move = (direction, index) => cx => commit(v, m, cx, moveItem(m.text, item.line, item.nth, direction), index);
   return h_flex().id("map-actions").flex_1().min_w(0).gap(6).items_center().overflow_x_scroll()
     .child(v_flex().flex_1().min_w(100).gap(3)
       .child(div().truncate().font_semibold().child(item.title))
-      .child(div().truncate().text_size(11).text_color("#97afcf").child(meta))
+      .child(div().truncate().text_size(11.5).text_color(t.muted).child(meta))
       .tooltip([item.title, meta, item.status?.text || item.detail].filter(Boolean).join("\n")))
-    .when(previous, el => el.child(button("up", "↑", move("up", m.items.indexOf(previous))).tooltip(u.treeMoveUp))
-      .child(button("in", "→", move("in", i)).tooltip(u.treeIndent)))
-    .when(next, el => el.child(button("down", "↓", move("down", i + 1 + subProgress(m.items, m.items.indexOf(next)).total)).tooltip(u.treeMoveDown)))
-    .when(parent, el => el.child(button("out", "←", move("out", after(m.items, m.items.indexOf(parent)) - total - 1)).tooltip(u.treeOutdent)))
-    .child(button("done", item.done ? u.mapReopen : "✓ " + u.states.done,
+    .when(previous, el => el.child(button(t, "up", "↑", move("up", m.items.indexOf(previous))).tooltip(u.treeMoveUp))
+      .child(button(t, "in", "→", move("in", i)).tooltip(u.treeIndent)))
+    .when(next, el => el.child(button(t, "down", "↓", move("down", i + 1 + subProgress(m.items, m.items.indexOf(next)).total)).tooltip(u.treeMoveDown)))
+    .when(parent, el => el.child(button(t, "out", "←", move("out", after(m.items, m.items.indexOf(parent)) - total - 1)).tooltip(u.treeOutdent)))
+    .child(button(t, "done", item.done ? u.mapReopen : "✓ " + u.states.done,
       cx => commit(v, m, cx, toggle(m.text, item.line, item.nth, ymd(new Date())), i)))
-    .child(button("rename", u.mapRename, cx => startInput(v, m, cx, i, true)))
-    .child(button("child", "＋ " + u.treeAddChild, cx => startInput(v, m, cx, i), true));
+    .child(button(t, "rename", u.mapRename, cx => startInput(v, m, cx, i, true)))
+    .child(button(t, "child", "＋ " + u.treeAddChild, cx => startInput(v, m, cx, i), true));
 }
 
-function footer(v, m) {
+function footer(v, m, t) {
   const u = v.ui;
-  const bar = h_flex().px(16).h(62).flex_none().gap(8).items_center().border_t_1().border_color("#26324a");
+  const bar = h_flex().px(16).h(62).flex_none().gap(8).items_center().bg(t.surface).border_t_1().border_color(t.border);
   if (m.draft) {
     const d = m.draft;
     const label = d.rename ? u.mapRename : d.index < 0 ? u.treeAddTop : u.treeChildOf(m.items[d.index]?.title || "");
     return bar.track_focus(v.treeFocus).on_key_down((e, cx) => {
       if (e.key === "escape") { cancel(v, m, cx); cx.stop_propagation(); }
-    }).child(div().truncate().max_w(m.w * 0.34).text_color(m.notice ? "#ffc477" : "#b5ceff").child(m.notice || label))
-      .child(Input.new(v.treeInput).h(34).flex_1().min_w(0).px(10).rounded(7).border_1()
-        .border_color("#739fe5").bg("#0e1524").text_color("#ecf4ff"))
-      .child(button("cancel", u.mapCancel, cx => cancel(v, m, cx)))
-      .child(button("save", u.mapSave, cx => addTreeTask(v, cx), true));
+    }).child(div().truncate().max_w(m.w * 0.34).text_color(m.notice ? t.working : t.foreground).child(m.notice || label))
+      .child(Input.new(v.treeInput).h(32).flex_1().min_w(0).px(10).rounded(8).border_1()
+        .border_color(t.accent).bg(t.background).text_color(t.foreground))
+      .child(button(t, "cancel", u.mapCancel, cx => cancel(v, m, cx)))
+      .child(button(t, "save", u.mapSave, cx => addTreeTask(v, cx), true));
   }
   const scale = factor => cx => { m.camera = zoomAt(m.camera, m.camera.z * factor); cx.notify(); };
-  return bar.child(details(v, m))
-    .when(m.selected < 0 || m.w > 850, e => e.child(button("minus", "−", scale(0.84)))
-      .child(button("scale", Math.round(m.camera.z * 100) + "%", cx => {
+  return bar.child(details(v, m, t))
+    .when(m.selected < 0 || m.w > 850, e => e.child(button(t, "minus", "−", scale(0.84)))
+      .child(button(t, "scale", Math.round(m.camera.z * 100) + "%", cx => {
         m.camera = zoomAt(m.camera, 1); cx.notify();
-      })).child(button("plus", "＋", scale(1.19)))
-      .child(button("fit", u.mapFit, cx => { fit(m, true); cx.notify(); })));
+      })).child(button(t, "plus", "＋", scale(1.19)))
+      .child(button(t, "fit", u.mapFit, cx => { fit(m, true); cx.notify(); })));
 }
 
 export function renderTree(v, t) {
@@ -228,12 +232,12 @@ export function renderTree(v, t) {
   }
   const live = new Map(agents().map(a => [a.address, a.status]));
   m.states = effectiveStates(m.items, m.items.map((it, i) => progressState(it, live.get(it.agent), m.unmet[i])));
-  return v_flex().id("tree-view").relative().size_full().overflow_hidden().bg("#121c2e").text_color("#e1eafa").text_size(13)
+  return v_flex().id("tree-view").relative().size_full().overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
     .child(header(v, m, t))
-    .child(canvas(v, m, {
+    .child(canvas(v, m, t, {
       input: (cx, i, rename) => startInput(v, m, cx, i, rename),
       move: (cx, from, to) => relocate(v, m, cx, from, to),
     }))
-    .child(footer(v, m))
-    .when(m.menu, e => e.child(picker(v, m)));
+    .child(footer(v, m, t))
+    .when(m.menu, e => e.child(picker(v, m, t)));
 }

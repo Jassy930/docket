@@ -645,7 +645,7 @@ test("归档位于自定义目录的项目子目录，cleanup dry-run 从相同�
 });
 
 async function testPanel(host = {}, ui = {}) {
-  mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null, PathBuilder: null, ...ui }));
+  mock.module("gpui-kit", () => ({ View: class {}, div: null, image: null, PathBuilder: null, Background: null, ...ui }));
   mock.module("gpui-base", () => ({ v_flex: null, h_flex: null, InputState: null, Input: null, ScrollHandle: null, ...ui }));
   mock.module("herdr", () => ({
     theme: null, appHome: null, window: null, settings: () => ({ zoom: 1 }), knownAgents: null, readTextFile: null, writeTextFile: null,
@@ -1076,10 +1076,13 @@ test("侧栏一次渲染只解析一次事项，确认态仍按“项目”页�
 // 在现有面板上驱动 GPUI 事件回调，坐标与真实的画布缩放一致。
 async function mapPanel(text, host = {}) {
   const handlers = new Map();
+  const colors = new Set(), labels = new Set();
   function make() {
     const events = {};
     const el = new Proxy({}, { get: (_, k) => (...args) => {
       if (k === "id") handlers.set(args[0], events);
+      if (k === "bg" || k === "border_color" || k === "text_color") colors.add(args[0]);
+      if (k === "child" && typeof args[0] === "string") labels.add(args[0]);
       if (k === "when" && args[0]) args[1](el);
       if (String(k).startsWith("on_")) events[k] = args.at(-1);
       return el;
@@ -1087,9 +1090,10 @@ async function mapPanel(text, host = {}) {
     return el;
   }
   const oldWindow = globalThis.window;
-  globalThis.window = { paint_path: make };
+  globalThis.window = { paint_path: (_, color) => { colors.add(color); return make(); } };
   const panel = await testPanel({ ...fakeHost, ...host, settings: () => ({ zoom: 1.25 }) },
-    { div: make, h_flex: make, v_flex: make, PathBuilder: { stroke: make }, Input: { new: make } });
+    { div: make, h_flex: make, v_flex: make, PathBuilder: { stroke: make }, Input: { new: make },
+      Background: { solid: color => ({ opacity: () => color }) } });
   let value = "";
   panel.treeInput = { value: () => value, set_value: t => { value = t; }, focus() {}, set_selected_range() {} };
   panel.treeFocus = { focus() {} };
@@ -1099,7 +1103,7 @@ async function mapPanel(text, host = {}) {
   panel.setLanguage("zh");
   const { addTreeTask } = await import("../tree.js");
   const cx = { notify() {}, stop_propagation() {}, spawn: fn => { panel.writing = fn(cx); } };
-  const render = () => { handlers.clear(); panel.render(cx); };
+  const render = () => { handlers.clear(); colors.clear(); labels.clear(); panel.render(cx); };
   const click = id => { handlers.get(id).on_click({}, cx); render(); };
   const fire = (id, event = "on_click", e = {}) => handlers.get("map-" + id)[event](e, cx);
   const pointer = (i, event, count = 1) => {
@@ -1110,9 +1114,39 @@ async function mapPanel(text, host = {}) {
     fire("canvas", event, { local_position: { x: x * 1.25, y: y * 1.25 }, click_count: count, pressed_button: "left" });
   };
   render();
-  return { panel, render, click, fire, pointer, submit: () => addTreeTask(panel, cx),
+  return { panel, colors, labels, render, click, fire, pointer, submit: () => addTreeTask(panel, cx),
     restore: () => { if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; } };
 }
+
+test("换主题时画布、状态和分支一起换色，保留布局和视口", async () => {
+  let name = "dark";
+  const { panel, colors, render, fire, restore } = await mapPanel("", {
+    theme: () => new Proxy({}, { get: (_, key) => name + "." + key }),
+  });
+  try {
+    expect(colors.has("dark.ansi6")).toBe(true);
+    fire("plus");
+    const layout = panel.treeMap.layout, camera = { ...panel.treeMap.camera };
+    name = "light";
+    render();
+    expect(panel.treeMap.layout).toBe(layout);
+    expect(panel.treeMap.camera).toEqual(camera);
+    expect([...colors].every(c => c.startsWith("light."))).toBe(true);
+    for (const key of ["background", "surface", "done", "dim", "accent", "ansi6"]) expect(colors.has("light." + key)).toBe(true);
+  } finally { restore(); }
+});
+
+test("脑图详情只显示一次待验收，保留并翻译其他标签", async () => {
+  const { panel, labels, pointer, render, restore } = await mapPanel("- [ ] 访谈 #待验收 #调研");
+  try {
+    pointer(0, "on_mouse_down");
+    render();
+    expect(labels.has("待验收  ·  调研")).toBe(true);
+    panel.setLanguage("en");
+    render();
+    expect(labels.has("Awaiting review  ·  survey")).toBe(true);
+  } finally { restore(); }
+});
 
 test("进展和脑图在原页切换，跟随筛选或手选事项，保留草稿并响应侧栏跳转", async () => {
   const calls = [];
