@@ -13,8 +13,12 @@ export function button(t, id, label, click, primary = false) {
     .on_click((_e, cx) => click(cx)).child(label);
 }
 
-function session(v, m, t, node, link) {
+function session(v, m, t, node, { create, link }) {
   const it = node.owner ?? node, i = m.items.indexOf(it), u = v.ui;
+  if (it.virtual) return it.group ? [
+    div().text_color(t.muted).child(u.mapOwnerNote),
+    button(t, "owner", u.mapOwner, cx => create(cx, i), true),
+  ] : [];
   const ctx = { spaces: spaces(), agents: new Map(agents().map(a => [a.address, a])) };
   const f = v.info(t, it, ctx);
   const allowed = f.canDispatch && !m.unmet[i].length;
@@ -53,7 +57,7 @@ function session(v, m, t, node, link) {
   ].filter(Boolean);
 }
 
-export function mapDetails(v, m, t, { select, create, link }) {
+export function mapDetails(v, m, t, actions) {
   const i = m.selected, it = m.items[i], u = v.ui;
   const kids = treeShape(m.items, v.hideDone).children.get(i);
   const { done, total } = subProgress(m.items, i);
@@ -67,16 +71,13 @@ export function mapDetails(v, m, t, { select, create, link }) {
       .child(div().font_semibold().text_size(16).child(it.title))
       .child(h_flex().gap(6).items_center().child(stateIcon(t, state))
         .child(div().text_color(t.muted).child([u.states[state], it.due, total && u.completed(done, total)].filter(Boolean).join("  ·  "))))
-      .children(it.virtual && !it.owner ? [
-        div().text_color(t.muted).child(u.mapOwnerNote),
-        button(t, "owner", u.mapOwner, cx => create(cx, i), true),
-      ] : session(v, m, t, it, link))
+      .children(session(v, m, t, it, actions))
       .when(kids.length, el => el.child(v_flex().gap(4)
         .child(div().font_semibold().text_size(12).text_color(t.dim).child(u.subtasks(done, total)))
         .children(kids.map(k => {
           const child = m.items[k];
           return h_flex().id("map-kid-" + k).gap(4).px(4).py(6).items_center().rounded(5).cursor_pointer()
-            .hover(s => s.bg(t.hover)).on_click((_e, cx) => select(cx, k))
+            .hover(s => s.bg(t.hover)).on_click((_e, cx) => actions.select(cx, k))
             .child(stateIcon(t, m.states[k]))
             .child(div().flex_1().min_w(0).truncate().child(child.title).tooltip(child.title))
             .child(v.sessionBadge(t, child, m.live.get(child.agent)));

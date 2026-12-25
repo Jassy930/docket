@@ -1281,18 +1281,14 @@ function classify(file, items, rules) {
   });
   return buckets;
 }
-function overviewItems(source, groups = {}) {
+function overviewItems(source, groups = {}, { spaceName, fileItems = parseFile } = {}) {
   const items = [], grouped = [], anchors = new Map;
   for (const [file, text] of source) {
-    const list = parseFile(file, text), group = groups[file];
-    const title = typeof group === "string" ? group : group?.title;
-    if (!title) {
-      items.push(...list);
-      for (const it of list)
-        if (it.id)
-          anchors.set(it.id, anchors.has(it.id) ? null : it);
+    const list = fileItems(file, text), group = groups[file];
+    const alias = typeof group === "string" ? group : group?.title;
+    if (!list.length && (spaceName || !alias))
       continue;
-    }
+    const title = spaceName?.(file) ?? (alias || file.slice(0, -3));
     const root = {
       ...parseFile(file, "- [ ] group")[0],
       title,
@@ -1301,7 +1297,16 @@ function overviewItems(source, groups = {}) {
       ownerId: ownerId(file, null, [])
     };
     items.push(root);
-    grouped.push({ root, buckets: classify(file, list, group.sections ?? []) });
+    const sections = group?.sections;
+    for (const it of list) {
+      const node = sections?.length ? null : { ...it, sourceIndent: it.indent, indent: it.indent + 2 };
+      if (node)
+        items.push(node);
+      if (it.id)
+        anchors.set(it.id, anchors.has(it.id) ? null : node);
+    }
+    if (sections?.length)
+      grouped.push({ root, buckets: classify(file, list, sections) });
   }
   const append = (parent, children) => {
     let i = items.indexOf(parent) + 1;
@@ -1353,7 +1358,8 @@ function taskContext(text, item, groups) {
   for (let i = scope - 1, level = items[scope].indent;i >= 0 && level > 0; i--) {
     if (items[i].indent >= level)
       continue;
-    parents.unshift(items[i]);
+    if (items[i].virtual !== "file" || groups?.[item.file] || items[i].owner)
+      parents.unshift(items[i]);
     level = items[i].indent;
   }
   for (let i = scope + 1;i < items.length && items[i].indent > items[scope].indent; i++)

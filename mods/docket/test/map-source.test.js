@@ -11,6 +11,44 @@ const files = new Map([
 ]);
 const groups = { "office.md": "办公日常运维" };
 
+test("总览复用面板解析结果，反复刷新不改变原文缩进或污染项目缓存", () => {
+  const source = new Map([["robot.md", files.get("robot.md")], ["office.md", files.get("office.md")]]);
+  const cache = new Map([...source].map(([file, text]) => [file, parseFile(file, text)]));
+  const before = JSON.stringify([...cache]);
+  const reads = [];
+  const fileItems = (file, text) => { reads.push([file, text]); return cache.get(file); };
+  const expected = overviewItems(source, groups);
+  expect(overviewItems(source, groups, { fileItems })).toEqual(expected);
+  expect(overviewItems(source, groups, { fileItems })).toEqual(expected);
+  expect(reads).toEqual([...source, ...source]);
+  expect(JSON.stringify([...cache])).toBe(before);
+});
+
+test("新增项目自动成组，普通派发范围不变，创建项目负责人后可识别同源成员", () => {
+  const file = "new.md", text = "- [ ] 计划 id:plan agent:parent\n  - [ ] 执行 id:work\n";
+  const source = new Map([[file, text], ["empty.md", ""], ["_inbox.md", ""]]);
+  const items = overviewItems(source), local = parseFile(file, text);
+  expect(items.map(it => [it.title, it.indent])).toEqual([["new", 0], ["计划", 2], ["执行", 4]]);
+  expect(items[0].virtual).toBe("file");
+  expect(taskContext(text, local[1]).parents.map(it => it.title)).toEqual(["计划"]);
+  expect(mapParents(text, local[1])).toEqual(["parent"]);
+  expect(mapParents(text, local[0])).toEqual([]);
+  const next = text + "- [ ] 统筹 id:" + items[0].ownerId + " agent:lead\n";
+  expect(mapParents(next, local[0])).toEqual(["lead"]);
+  expect(taskContext(next, parseFile(file, next)[2]).children.map(it => it.id)).toEqual(["plan", "work"]);
+});
+
+test("设置项目别名后仍可跨项目挂接，目标 ID 重复则回到原项目", () => {
+  const config = { "robot.md": "机器人", "office.md": { title: "办公", sections: [
+    { path: ["Transfer"], under: "capture", ids: ["send"] },
+  ] } };
+  const source = new Map([["office.md", "- [ ] 传输 id:send"], ["robot.md", "- [ ] 数采 id:capture"]]);
+  expect(overviewItems(source, config).map(it => it.title)).toEqual(["办公", "机器人", "数采", "Transfer", "传输"]);
+  source.set("office.md", "- [ ] 传输 id:send\n- [ ] 同名目标 id:capture");
+  const items = overviewItems(source, config);
+  expect(items.map(it => it.title)).toEqual(["办公", "Transfer", "传输", "同名目标", "机器人", "数采"]);
+});
+
 test("项目图和列表复用全局分类，过滤完成项仍保留层级，操作定位原文", () => {
   const text = "- [ ] B id:b\n- [ ] A id:a\n  - [x] 完成\n- [ ] 同名\n- [ ] 同名\n";
   const groups = { "office.md": { title: "办公", sections: [
@@ -53,7 +91,7 @@ test("分类负责人留在源文件顶层，跨项目展示、目标回落和�
     { path: ["Collect"], ids: ["job"], under: "capture" },
   ] } };
   const source = new Map([["robot.md", "- [ ] Capture id:capture agent:other"], ["office.md", "- [ ] Job id:job\n"]]);
-  const group = overviewItems(source, config)[1];
+  const group = overviewItems(source, config).find(it => it.title === "Collect");
   const text = source.get("office.md") + "- [ ] Owner id:" + group.ownerId + " agent:assigned\n";
   source.set("office.md", text);
   const local = parseFile("office.md", text);
@@ -77,42 +115,42 @@ test("全局展示保留来源、原文与归档边界，筛选不漏掉未归�
   expect([...m.text.keys()]).toEqual(["robot.md", "office.md", "_inbox.md"]);
   expect(overviewSource(files).size).toBe(4);
   expect(m.items.map(it => [it.title, it.indent, it.group])).toEqual([
-    ["相同", 0, "robot"], ["子项", 2, "robot"], ["办公日常运维", 0, "office"],
-    ["相同", 2, "office"], ["子项", 4, "office"], ["相同", 2, "office"], ["未归属", 0, null],
+    ["robot", 0, "robot"], ["相同", 2, "robot"], ["子项", 4, "robot"], ["办公日常运维", 0, "office"],
+    ["相同", 2, "office"], ["子项", 4, "office"], ["相同", 2, "office"], ["_inbox", 0, null], ["未归属", 2, null],
   ]);
   expect(m.text.get("office.md")).toBe(files.get("office.md"));
-  expect(m.items[3]).toMatchObject({ line: "- [ ] 相同 agent:office-agent", nth: 0, sourceIndent: 0, agent: "office-agent" });
-  expect(m.items[5].nth).toBe(1);
-  expect(treeContext(sourceContext(m, 3).items, 0)).toEqual({ parent: undefined, grandparent: undefined, previous: undefined, next: expect.any(Object) });
+  expect(m.items[4]).toMatchObject({ line: "- [ ] 相同 agent:office-agent", nth: 0, sourceIndent: 0, agent: "office-agent" });
+  expect(m.items[6].nth).toBe(1);
+  expect(treeContext(sourceContext(m, 4).items, 0)).toEqual({ parent: undefined, grandparent: undefined, previous: undefined, next: expect.any(Object) });
 });
 
 test("同名节点和虚拟分组的操作始终使用原文件序号，只回写被选中的文件", () => {
-  const m = map(), source = sourceContext(m, 5), item = source.items[source.index];
+  const m = map(), source = sourceContext(m, 6), item = source.items[source.index];
   expect(source).toMatchObject({ file: "office.md", index: 2, text: files.get("office.md") });
   const next = renameItem(source.text, item, "改名");
   const updated = new Map(m.text).set(source.file, next), items = overviewItems(updated, groups);
-  expect(sourceSelection(items, source.file, next, 2)).toBe(5);
+  expect(sourceSelection(items, source.file, next, 2)).toBe(6);
   expect(updated.get("robot.md")).toBe(files.get("robot.md"));
   expect(parseFile(source.file, next).map(it => it.title)).toEqual(["相同", "子项", "改名"]);
   expect(toggle(source.text, item.line, item.nth)).toContain("- [x] 相同 agent:office-agent");
-  const virtual = sourceContext(m, 2);
+  const virtual = sourceContext(m, 3);
   expect(virtual.index).toBe(-1);
   expect(parseFile(virtual.file, add(virtual.text, "办公新增")).at(-1).indent).toBe(0);
-  const parent = sourceContext(m, 3);
+  const parent = sourceContext(m, 4);
   expect(parseFile(parent.file, addChild(parent.text, parent.items[0].line, 0, "新子项"))[2].indent).toBe(2);
   expect(sourceContext(m, -1).file).toBe("_inbox.md");
 });
 
 test("全局移动保留归属，禁止移动虚拟分组、跨文件或移入自己的后代", () => {
   const m = map();
-  expect(canDrop(m.items, 0, 3)).toBe(false);
-  expect(canDrop(m.items, 2, 0)).toBe(false);
-  expect(canDrop(m.items, 3, 4)).toBe(false);
-  expect(canDrop(m.items, 3, -1)).toBe(false);
-  expect(canDrop(m.items, 4, 2)).toBe(true);
-  expect(canDrop(m.items, 4, -1)).toBe(true);
+  expect(canDrop(m.items, 1, 4)).toBe(false);
+  expect(canDrop(m.items, 3, 1)).toBe(false);
+  expect(canDrop(m.items, 4, 5)).toBe(false);
+  expect(canDrop(m.items, 4, -1)).toBe(false);
   expect(canDrop(m.items, 5, 3)).toBe(true);
-  const src = sourceContext(m, 5), to = sourceContext(m, 3);
+  expect(canDrop(m.items, 5, -1)).toBe(true);
+  expect(canDrop(m.items, 6, 4)).toBe(true);
+  const src = sourceContext(m, 6), to = sourceContext(m, 4);
   const nested = moveBranch(src.text, src.items[src.index], src.items[to.index]);
   expect(parseFile(src.file, nested).map(it => it.indent)).toEqual([0, 2, 2]);
   expect(parseFile(src.file, moveItem(src.text, src.items[2].line, 1, "up"))[0].nth).toBe(0);
@@ -146,19 +184,19 @@ test("分层按规则一次收纳原始整支，在其他文件的目标下展�
   const items = overviewItems(text, config);
   expect(items.map(it => [it.title, it.indent])).toEqual([
     ["办公", 0], ["云", 2], ["账单", 4], ["同名", 6], ["资源", 4], ["同名", 6],
-    ["网络", 2], ["证书", 4], ["新事项", 2], ["数采", 0], ["录制", 2],
-    ["Transfer", 2], ["续传", 4], ["复核", 6], ["其他", 0],
+    ["网络", 2], ["证书", 4], ["新事项", 2], ["robot", 0], ["数采", 2], ["录制", 4],
+    ["Transfer", 4], ["续传", 6], ["复核", 8], ["其他", 2],
   ]);
   expect(items[3].id).toBe("cloud-1");
   expect(items[5].id).toBe("cloud-2");
-  expect(items[11]).toMatchObject({ done: true, virtual: "section" });
-  expect(subProgress(items, 9)).toEqual({ total: 3, done: 2 });
+  expect(items[12]).toMatchObject({ done: true, virtual: "section" });
+  expect(subProgress(items, 10)).toEqual({ total: 3, done: 2 });
   expect(subProgress(items, 0)).toEqual({ total: 4, done: 0 });
-  expect(sourceContext({ file: OVERVIEW, text, items }, 13)).toMatchObject({ file: "office.md", index: 2 });
-  expect(sourceSelection(items, "office.md", text.get("office.md"), 1)).toBe(12);
-  expect(canDrop(items, 13, 11)).toBe(false);
-  expect(canDrop(items, 13, 9)).toBe(false);
-  expect(canDrop(items, 12, 13)).toBe(false);
+  expect(sourceContext({ file: OVERVIEW, text, items }, 14)).toMatchObject({ file: "office.md", index: 2 });
+  expect(sourceSelection(items, "office.md", text.get("office.md"), 1)).toBe(13);
+  expect(canDrop(items, 14, 12)).toBe(false);
+  expect(canDrop(items, 14, 10)).toBe(false);
+  expect(canDrop(items, 13, 14)).toBe(false);
   for (const other of ["", "- [ ] 两个 id:record\n- [ ] 同 ID id:record"]) {
     const fallback = overviewItems(new Map(text).set("robot.md", other), config);
     expect(fallback.findIndex(it => it.title === "Transfer")).toBe(8);

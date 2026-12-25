@@ -24,7 +24,7 @@ The dispatch menu offers installed agents for the target machine, continuation i
 
 One mod, `mods/docket/`, docks on the right. Its manifest contributes quick-add (`mod.open`), a progress tab (`tab.new` with `props.view="projects"`), a task map (`props.view="tree"`) and a global map tab (`docket.overview`, handled by the sidebar). The sidebar and palette open the global overview in its own tab in the current space. Both reuse that tab while its default name is unchanged. The data spans the configured projects. Quick-add uses a dialog. The progress board is a card strip over a two-column split. It ships no layout, key bindings, external art or dependent mods. Use native GPUI flex blocks, themed text, input states and glyphs.
 
-The map starts in global overview. Optional `overviewFiles` in `config.json` selects project filenames, with `_inbox.md` always included. Without it, all task files appear. Each edit writes to its source file. New top-level tasks go to `_inbox.md`, children stay in the parent's file, and drag operations stay within one file.
+The global overview starts with one branch per space with tasks. A nonempty inbox gets its own branch. Optional `overviewFiles` in `config.json` selects project filenames, with `_inbox.md` always included. Without it, all task files are read. Each edit writes to its source file. New top-level tasks go to `_inbox.md`, children stay in the parent's file, and drag operations stay within one file.
 
 The map toolbar offers **Collapse**, **Expand one level** and **Expand all**. Each click on **Expand one level** reveals the direct children of every visible folded branch, keeping deeper branches folded and preserving the selection, zoom and **Hide completed** setting.
 
@@ -34,7 +34,7 @@ Click **Create coordinator task** on a display group to append a separate top-le
 
 Owners at every level check existing children before executing. Matching work stays with its child and owner. A working session receives no duplicate dispatch. Available owners can receive continuations. Small scoped work can stay with the owner. An independently deliverable task first becomes an indented child with scope and acceptance criteria, then receives a child session. Dependencies, approvals, holds and user acceptance still apply.
 
-`overviewGroups` maps a filename to a display title or to a title with nested sections. The first matching rule takes the complete top-level branch. Match IDs exactly or by a trailing `*`, and use exact titles for tasks without IDs. An optional `under` places the section beneath a unique task ID in a visible ungrouped file. If that target is missing or ambiguous, the section stays under its own file. Unmatched tasks stay at the file root. The file root accepts new tasks. Sections can fold and preserve the original archive boundaries. Reload the mod after changing this configuration.
+`overviewGroups` sets a display title for a project map and optional nested sections. The global map uses the space name. The first matching rule takes the complete top-level branch. Match IDs exactly or by a trailing `*`, and use exact titles for tasks without IDs. An optional `under` places the section beneath a unique task ID in a visible file without section rules. If that target is missing or ambiguous, the section stays under its own file. Unmatched tasks stay at the file root. The file root accepts new tasks. Sections can fold and preserve the original archive boundaries. Reload the mod after changing this configuration.
 
 ```json
 {

@@ -1,10 +1,10 @@
 // 画布只保存视口和折叠状态。真实项目与 Agent 共用 Markdown，练习图只留在当前标签页。
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
-import { agents } from "herdr";
+import { agents, spaces } from "herdr";
 import { localTag, tags } from "./i18n.js";
-import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState,
-  renameItem, setAgent, subProgress, toggle, treeContext, treeShape, unmetDeps, ymd } from "./todo.js";
+import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState, projectFile,
+  renameItem, setAgent, slug, subProgress, toggle, treeContext, treeShape, unmetDeps, ymd } from "./todo.js";
 import { OVERVIEW, isCoordinator, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "./map-source.js";
 import { canDrop, initialFolds, zoomAt } from "./mindmap.js";
 import { arrange, canvas, fit } from "./map-canvas.js";
@@ -22,9 +22,19 @@ const practice = {
 const fileName = (ui, file) => file === OVERVIEW ? ui.mapOverview : !file ? ui.mapDemo : file === "_inbox.md" ? ui.noSpace : file.slice(0, -3);
 const after = (items, i) => i < 0 ? items.length : i + 1 + subProgress(items, i).total;
 const snapshot = (v, file) => file === OVERVIEW ? overviewSource(v.files, v.config.overviewFiles) : v.files.get(file) ?? "";
-const mapItems = (v, file, text) => file === OVERVIEW ? overviewItems(text, v.config.overviewGroups)
-  : file ? v.config.overviewGroups?.[file] ? overviewItems(new Map([[file, text]]), v.config.overviewGroups)
-    : v.fileItems(file, text) : parseFile("practice.md", text);
+function mapItems(v, file, text) {
+  if (!file) return parseFile("practice.md", text);
+  const groups = v.config.overviewGroups;
+  const fileItems = (f, source) => v.fileItems(f, source);
+  if (file !== OVERVIEW) return groups?.[file] ? overviewItems(new Map([[file, text]]), groups, { fileItems }) : fileItems(file, text);
+  const projects = spaces();
+  const spaceName = f => {
+    if (f === "_inbox.md") return v.ui.noSpace;
+    const matches = projects.filter(sp => projectFile(sp.name) === f);
+    return matches.length === 1 ? matches[0].name : fileName(v.ui, f);
+  };
+  return overviewItems(text, groups, { spaceName, fileItems });
+}
 const mapKey = it => it.file + "|" + keyOf(it);
 
 export function openMap(v, file, section = null) {
@@ -162,8 +172,11 @@ function inspectorActions(v, m) {
     create(cx, i) {
       const node = m.items[i], source = sourceContext(m, i);
       if (source.items.some(it => it.id === node.ownerId)) { m.notice = v.ui.mapBusy; cx.notify(); return; }
-      const title = v.ui.mapOwnerTitle(node.title) + " id:" + node.ownerId;
-      const next = add(source.text, title, v.lang) + "  " + v.ui.mapOwnerTask + "\n";
+      // space 名与分类名是显示文字，不能把其中的 agent: 或 id: 写成事项标记。
+      let title = v.ui.mapOwnerTitle(node.title);
+      if (parseFile(source.file, "- [ ] " + title)[0]?.title !== title)
+        title = v.ui.mapOwnerTitle("[" + slug(node.title) + "]");
+      const next = add(source.text, title + " id:" + node.ownerId, v.lang) + "  " + v.ui.mapOwnerTask + "\n";
       commit(v, m, cx, source, next, source.items.length);
     },
     link(cx, i, addr) {
@@ -233,7 +246,7 @@ function details(v, m, t) {
     .text_color(m.notice ? t.working : t.muted)
     .child(m.notice || (m.drag?.point ? u.mapDrop : m.items.length ? u.treeHint : u.treeEmpty));
   if (item.virtual) return h_flex().flex_1().gap(8).items_center()
-    .child(div().flex_1().truncate().child(item.title + " · " + item.group))
+    .child(div().flex_1().truncate().child(item.group && item.group !== item.title ? item.title + " · " + item.group : item.title))
     .when(item.virtual === "file", el => el.child(button(t, "child", "＋ " + u.treeAddChild, cx => startInput(v, m, cx, i), true)));
   const source = sourceContext(m, i), local = source.index;
   const { previous, next, parent } = treeContext(source.items, local);

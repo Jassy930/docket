@@ -1423,17 +1423,17 @@ test("总览分组也逐层展开，隐藏完成项后按展示层级处理未�
     panel.treeMap = null; render();
     panel.edit = () => { throw Error("overview expansion wrote to disk"); };
     fire("collapse"); render();
-    expect(visible()).toEqual(["办公日常运维"]);
+    expect(visible()).toEqual(["office"]);
     fire("expand-level"); render();
-    expect(visible()).toEqual(["办公日常运维", "例行事项"]);
+    expect(visible()).toEqual(["office", "例行事项"]);
     fire("expand-level"); render();
-    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "独立"]);
+    expect(visible()).toEqual(["office", "例行事项", "顶层", "独立"]);
     fire("expand-level"); render();
-    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "继续", "独立", "后续"]);
+    expect(visible()).toEqual(["office", "例行事项", "顶层", "继续", "独立", "后续"]);
     fire("expand-level"); render();
-    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "继续", "复核", "独立", "后续"]);
+    expect(visible()).toEqual(["office", "例行事项", "顶层", "继续", "复核", "独立", "后续"]);
     fire("expand-level"); render();
-    expect(visible()).toEqual(["办公日常运维", "例行事项", "顶层", "继续", "复核", "验收", "独立", "后续"]);
+    expect(visible()).toEqual(["office", "例行事项", "顶层", "继续", "复核", "验收", "独立", "后续"]);
     expect(panel.hideDone).toBe(true);
     expect(panel.files.get("office.md")).toBe(text);
     panel.files = new Map(); panel.treeMap = null; render();
@@ -1590,6 +1590,59 @@ test("事项刷新按文件复用解析结果，原文变化和删除都立即�
   expect(panel.parsed.has("b.md")).toBe(false);
 });
 
+test("总览首层只有项目和非空收件箱，隐藏完成和动态新增项目都不提升真实事项", async () => {
+  let hidden = true;
+  const { panel, render, fire, pointer, handlers, restore } = await mapPanel("", {
+    props: () => ({ view: "overview" }), shared: key => key === "docket.hideDone" && hidden,
+    spaces: () => [{ name: "New Project" }, { name: "A B" }, { name: "A-B" }],
+  });
+  const roots = () => panel.treeMap.layout.nodes.filter(n => n.depth === 1).map(n => n.label);
+  try {
+    panel.files = new Map([["robot.md", "- [x] 旧父项\n  - [ ] 数采\n- [ ] 驱动"], ["_inbox.md", ""]]);
+    render(); fire("collapse"); render();
+    expect(roots()).toEqual(["robot"]);
+    fire("expand-level"); render();
+    expect(panel.treeMap.layout.nodes.filter(n => n.depth === 2).map(n => n.label)).toEqual(["数采", "驱动"]);
+    panel.files = new Map(panel.files).set("New-Project.md", "- [ ] 新任务").set("_inbox.md", "- [ ] 待归属");
+    render(); fire("expand"); render();
+    expect(roots()).toEqual(["robot", panel.ui.noSpace, "New Project"]);
+    const inbox = panel.treeMap.items.findIndex(it => it.virtual === "file" && !it.group);
+    pointer(inbox, "on_mouse_down"); pointer(inbox, "on_window_mouse_up"); render();
+    expect(handlers.has("map-inspector")).toBe(true);
+    expect(handlers.has("map-owner")).toBe(false);
+    expect(handlers.has("map-child")).toBe(true);
+    hidden = false;
+    panel.config.overviewGroups = { "_inbox.md": "收件箱", "empty.md": "空项目" };
+    panel.files = new Map([["empty.md", ""], ["_inbox.md", ""], ["A-B.md", "- [x] 已完成"]]);
+    panel.treeMap = null; render();
+    expect(roots()).toEqual(["A-B"]);
+  } finally { restore(); }
+});
+
+test("全局显示原 space 名，创建负责事项时不会把名称当作指派和状态标记", async () => {
+  const name = "Dev agent:t9 id:wrong #待确认 dep:other", file = "Dev-agent-t9-id-wrong-#待确认-dep-other.md";
+  const { panel, render, pointer, click, restore } = await mapPanel("", {
+    props: () => ({ view: "overview" }), spaces: () => [{ name }],
+  });
+  try {
+    panel.files = new Map([[file, "- [ ] 任务\n"]]);
+    panel.edit = (cx, target, apply, saved) => {
+      expect(target).toBe(file);
+      panel.files = new Map([[file, apply(panel.files.get(file))]]);
+      saved(cx);
+    };
+    render();
+    const root = panel.treeMap.items[0];
+    expect(root.title).toBe(name);
+    pointer(0, "on_mouse_down"); pointer(0, "on_window_mouse_up"); render();
+    click("map-owner");
+    const rows = parse(panel.files.get(file));
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ id: root.ownerId, agent: null, flags: [], deps: [] });
+    expect(panel.treeMap.items[0].owner.id).toBe(root.ownerId);
+  } finally { restore(); }
+});
+
 test("全局总览在当前 space 独立开页并复用，不消费进展跳转，编辑同名项仍回写原文件", async () => {
   const request = { tab: "board", space: "s", key: "id:office" }, opened = [];
   const tabs = [{ id: "board", name: "项目进展" }, { id: "terminal", name: "全局总览" }];
@@ -1619,19 +1672,20 @@ test("全局总览在当前 space 独立开页并复用，不消费进展跳转�
     render();
     expect(panel.treeMap.file).toBe("*");
     expect(labels.has(panel.ui.projects)).toBe(false);
-    pointer(3, "on_mouse_down", 2);
+    expect(panel.treeMap.layout.nodes.filter(n => n.depth === 1).map(n => n.label)).toEqual(["robot", "office", panel.ui.noSpace]);
+    pointer(4, "on_mouse_down", 2);
     panel.treeInput.set_value("办公改名");
     submit(); render();
     expect(panel.files.get("robot.md")).toBe(robot);
     expect(panel.files.get("office.md")).toContain("办公改名 id:office");
-    expect(panel.treeMap.selected).toBe(3);
+    expect(panel.treeMap.selected).toBe(4);
     fire("done"); render();
     expect(panel.files.get("office.md")).toContain("- [x] 办公改名 id:office");
-    pointer(2, "on_mouse_down", 2); render();
+    pointer(3, "on_mouse_down", 2); render();
     expect(panel.treeMap.draft).toBeFalsy();
     fire("child"); panel.treeInput.set_value("新增办公顶层"); submit(); render();
     expect(panel.files.get("office.md")).toEndWith("- [ ] 新增办公顶层\n");
-    pointer(0, "on_mouse_down"); pointer(3, "on_window_mouse_move"); pointer(3, "on_window_mouse_up"); render();
+    pointer(1, "on_mouse_down"); pointer(4, "on_window_mouse_move"); pointer(4, "on_window_mouse_up"); render();
     expect(written).toEqual(["office.md", "office.md", "office.md"]);
     fire("new"); render();
     expect(labels.has(panel.ui.mapAddInbox)).toBe(true);
@@ -1913,10 +1967,10 @@ test("全局图点击分组创建独立负责事项，关联不发送，提问�
       panel.files = new Map(panel.files).set(file, apply(panel.files.get(file)));
       saved(cx);
     };
-    render(); select(0);
+    render(); select(1);
     expect(handlers.has("map-inspector")).toBe(true);
     expect(handlers.has("map-dispatch")).toBe(true);
-    click("map-kid-1");
+    click("map-kid-2");
     expect(labels.has("Transfer")).toBe(true);
     expect(panel.files.get("office.md")).toBe(branch);
     click("map-owner");
@@ -1929,7 +1983,7 @@ test("全局图点击分组创建独立负责事项，关联不发送，提问�
     click("ln-" + index + "-owner");
     expect(calls).toHaveLength(0);
     expect(panel.files.get("office.md")).toContain("agent:owner");
-    select(1);
+    select(2);
     expect(handlers.has("map-owner")).toBe(false);
     click("map-ask");
     panel.questionInput.set_value("哪些已完成？");
@@ -1943,7 +1997,7 @@ test("全局图点击分组创建独立负责事项，关联不发送，提问�
     expect(calls[1].slice(1)).toEqual([panel.treeMap.items[index].line, "--nth", "0", "--to", "owner", "--map", "--space", "office"]);
     expect(panel.files.get("robot.md")).toBe(robot);
     expect(panel.files.get("office.md")).toStartWith(branch);
-    select(3);
+    select(4);
     expect(handlers.has("map-link")).toBe(true);
     expect(handlers.has("map-dispatch")).toBe(false);
     fire("dismiss"); render();
