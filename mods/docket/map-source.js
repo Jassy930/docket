@@ -100,10 +100,10 @@ export function overviewItems(source, groups = {}, { spaceName, fileItems = pars
 }
 
 // 列表只借用分类和展示缩进，操作、计数和验收仍使用原事项。
-export function projectOutline(file, text, groups, visible, hideDone = false) {
+export function projectOutline(file, text, groups, visible, hideDone = false, fileItems = parseFile) {
   const grouped = Boolean(groups?.[file]?.sections?.length);
   if (!grouped && !hideDone) return visible;
-  const items = grouped ? overviewItems(new Map([[file, text]]), groups) : parseFile(file, text);
+  const items = grouped ? overviewItems(new Map([[file, text]]), groups, { fileItems }) : fileItems(file, text);
   const indents = new Map(), { roots, children } = treeShape(items, hideDone);
   const visit = (indices, indent) => indices.forEach(i => { indents.set(items[i], indent); visit(children.get(i), indent + 2); });
   visit(roots, grouped ? -2 : 0);

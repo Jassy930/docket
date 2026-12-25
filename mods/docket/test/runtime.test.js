@@ -1162,6 +1162,32 @@ test("进展页左表保留已完成父项下的未完成子项，并显示全�
   expect(ids).toContain("acc-all-demo.md");
 });
 
+test("进展页和侧栏重绘复用普通项目和分类项目的解析结果，只解析变化的文件", async () => {
+  const { panel } = await renderablePanel();
+  const { renderProjects } = await import("../projects.js");
+  panel.filter = "project";
+  panel.config.overviewGroups = { "office.md": { sections: [{ path: ["分组"], ids: ["job"] }] } };
+  panel.files = new Map([["demo.md", "- [x] 旧项\n  - [ ] 继续"], ["office.md", "- [ ] 工作 id:job"]]);
+  const parseFile = spyOn(await import("../todo.js"), "parseFile");
+  const reads = () => parseFile.mock.calls.filter(([file, text]) => panel.files.get(file) === text).map(([file]) => file);
+  try {
+    panel.items();
+    expect(reads()).toEqual(["demo.md", "office.md"]);
+    parseFile.mockClear();
+    for (const hideDone of [true, false, true]) {
+      Object.defineProperty(panel, "hideDone", { value: hideDone, configurable: true });
+      renderProjects(panel, theme);
+      panel.renderPanel(theme);
+      expect(reads()).toEqual([]);
+    }
+    panel.files.set("office.md", "- [ ] 更新 id:job");
+    panel.renderPanel(theme);
+    renderProjects(panel, theme);
+    expect(reads()).toEqual(["office.md"]);
+    expect(panel.items().at(-1).title).toBe("更新");
+  } finally { parseFile.mockRestore(); }
+});
+
 test("侧栏一次渲染只解析一次事项，确认态仍按“项目”页签判断", async () => {
   const { panel } = await renderablePanel();
   panel.files = new Map([["demo.md", "- [ ] 回归 #待验收\n"]]);

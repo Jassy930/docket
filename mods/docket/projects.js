@@ -8,7 +8,6 @@ import {
   slug, unmetDeps, subProgress, progressState, effectiveStates, depGraph, reach, keyOf, projectJump, attachmentDir, summary, timeline,
   acceptFiles,
 } from "./todo.js";
-import { projectOutline } from "./map-source.js";
 
 // Segment colors follow the same order as the state icons.
 export const STATES = {
@@ -94,7 +93,7 @@ export function renderProjects(v, t, jumpKey = null) {
     const { header, rows, footer } = projectList(v, t, k, groups.get(k), m, sel);
     const file = m.all[groups.get(k)[0]].file;
     list.push(header);
-    for (const item of projectOutline(file, v.files.get(file), v.config.overviewGroups, rows.map(i => m.all[i]), v.hideDone)) {
+    for (const item of v.projectOutline(file, rows.map(i => m.all[i]))) {
       if (item.virtual) { list.push(v.mapSection(t, item)); continue; }
       const i = m.all.findIndex(it => it.file === item.file && it.line === item.line && it.nth === item.nth);
       if (jump?.index === i) {

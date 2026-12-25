@@ -225,6 +225,10 @@ export default class Todo extends View {
     return [...this.files.keys()].flatMap(file => this.fileItems(file));
   }
 
+  projectOutline(file, visible) {
+    return projectOutline(file, this.files.get(file), this.config.overviewGroups, visible, this.hideDone, this.fileItems.bind(this));
+  }
+
   // done 在写入成功后调用；unchanged 在确定无需写入时调用。
   edit(cx, file, f, done, unchanged) {
     const path = this.config.todoDir + "/" + file;
@@ -702,7 +706,7 @@ export default class Todo extends View {
         .when(review > 0, (el) => el.child(this.acceptAllButton(t, file, k, review)))
         .when(Boolean(sp), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(this.ui.switchSpace)
           .on_click(() => run("space.select", { id: sp.id })));
-      const outline = (indices, completed = false) => projectOutline(file, this.files.get(file), this.config.overviewGroups, indices.map(i => items[i]), this.hideDone)
+      const outline = (indices, completed = false) => this.projectOutline(file, indices.map(i => items[i]))
         .map(item => {
           if (item.virtual) return this.mapSection(t, item, completed);
           const i = items.findIndex(it => it.file === file && it.line === item.line && it.nth === item.nth);
