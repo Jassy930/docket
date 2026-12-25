@@ -38,9 +38,9 @@ function branches(nodes, z, t) {
   const layers = new Map(), placed = new Map();
   for (const n of nodes) {
     placed.set(n.i, n);
-    if (n.i === -1) continue;
+    if (n.depth === 0) continue;
     const p = placed.get(n.parent);
-    const x = p.x + p.width, y = p.y + p.height * (p.i < 0 ? 0.5 : 1);
+    const x = p.x + p.width, y = p.y + p.height * (p.depth === 0 ? 0.5 : 1);
     const endX = n.x, endY = n.y + n.height;
     const key = n.color + ":" + n.depth;
     if (!layers.has(key)) layers.set(key, {
@@ -59,9 +59,14 @@ function topic(v, m, n, z, t) {
   const target = m.drag?.over === n.i;
   const box = h_flex().id("map-node-" + n.i).absolute().left(n.x).top(n.y).w(n.width).h(n.height)
     .items_center().text_size(n.size * z).cursor_pointer().tooltip(n.label);
-  if (n.i < 0) return box.justify_center().px(10 * z).rounded(8 * z).bg(target ? t.selected : t.surface)
-    .border_1().border_color(target ? t.done : t.accent).text_color(t.foreground).font_semibold()
-    .child(div().truncate().child(n.label));
+  if (n.depth === 0) {
+    const root = m.items[n.i];
+    return box.justify_center().px(10 * z).rounded(8 * z).bg(target || selected ? t.selected : t.surface)
+      .border_1().border_color(target ? t.done : t.accent).text_color(t.foreground)
+      .child(v_flex().min_w(0).items_center().gap(3 * z)
+        .child(div().truncate().font_semibold().child(n.label))
+        .when(root, el => el.child(v.sessionBadge(t, root, m.live.get(root.agent), z))));
+  }
 
   const item = m.items[n.i], folded = m.folded.has(n.i);
   const toggle = () => div().id("map-fold-" + n.i).flex_none().size(20 * z).rounded_full()
@@ -138,7 +143,7 @@ export function canvas(v, m, t, actions) {
       const p = point(e), n = hitNode(nodes, p.x, p.y);
       m.selected = n?.i ?? -1;
       m.notice = null;
-      if (e.click_count === 2 && n) actions.input(cx, m.selected, m.selected >= 0);
+      if (e.click_count === 2 && n) actions.input(cx, m.selected, n.depth > 0);
       else m.drag = { from: m.selected, start: p, x, y, text: m.text };
       cx.stop_propagation();
       cx.notify();
@@ -150,7 +155,7 @@ export function canvas(v, m, t, actions) {
       const p = point(e), dx = p.x - d.start.x, dy = p.y - d.start.y;
       if (!d.moving && Math.hypot(dx, dy) < 5) return;
       d.moving = true;
-      if (d.from < 0) { m.camera.x = d.x + dx; m.camera.y = d.y + dy; }
+      if (d.from < 0 || m.items[d.from]?.canvasRoot) { m.camera.x = d.x + dx; m.camera.y = d.y + dy; }
       else { d.point = p; d.over = drop(d, p); }
       cx.notify();
     })

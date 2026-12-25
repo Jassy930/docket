@@ -1,7 +1,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
 import { agents, focused, spaces } from "herdr";
-import { subProgress, treeShape } from "./todo.js";
+import { subProgress } from "./todo.js";
+import { mapShape } from "./mindmap.js";
 import { processBlock, stateIcon, statusBlock } from "./projects.js";
 
 export function button(t, id, label, click, primary = false) {
@@ -59,8 +60,12 @@ function session(v, m, t, node, { create, link }) {
 
 export function mapDetails(v, m, t, actions) {
   const i = m.selected, it = m.items[i], u = v.ui;
-  const kids = treeShape(m.items, v.hideDone).children.get(i);
-  const { done, total } = subProgress(m.items, i);
+  const kids = mapShape(m.items, v.hideDone).children.get(i);
+  let { done, total } = subProgress(m.items, i);
+  if (it.virtual === "file" && it.owner) {
+    total--;
+    if (it.owner.done) done--;
+  }
   const state = m.states[i];
   return v_flex().id("map-inspector").w(384).h_full().min_w(0).border_l(1).border_color(t.border).bg(t.surface)
     .child(h_flex().items_center().px(14).h(46).flex_none().gap(8).border_b_1().border_color(t.border)

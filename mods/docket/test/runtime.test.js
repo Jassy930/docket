@@ -1645,6 +1645,58 @@ test("总览首层只有项目和非空收件箱，隐藏完成和动态新增�
   } finally { restore(); }
 });
 
+test("项目脑图和全局总览只在项目根显示负责会话，操作仍定位原统筹行", async () => {
+  const calls = [], run = [];
+  const file = "robot.md", owner = "- [ ] 统筹记录 id:docket-owner:robot.md/ agent:lead";
+  const text = "- [ ] 数采 agent:captain\n  - [ ] 录制\n" + owner + "\n  统筹说明\n- [x] 旧项\n  - [ ] 继续\n";
+  const { panel, render, pointer, click, fire, handlers, labels, restore } = await mapPanel("", {
+    shared: key => key === "docket.hideDone",
+    agents: () => ["lead", "other"].map(address => ({ address, app: "codex", status: "working", space_name: "robot" })),
+    run: (...args) => run.push(args), notify() {},
+    exec: async (_cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; },
+  });
+  const { openMap } = await import("../tree.js");
+  const select = i => { pointer(i, "on_mouse_down"); pointer(i, "on_window_mouse_up"); render(); };
+  try {
+    panel.files = new Map([[file, text], ["other.md", "- [ ] 其他项目"]]);
+    panel.tree = true;
+    panel.edit = (cx, target, apply, saved) => {
+      expect(target).toBe(file);
+      panel.files = new Map(panel.files).set(file, apply(panel.files.get(file)));
+      saved(cx);
+    };
+    for (const scope of [file, "*"]) {
+      openMap(panel, scope); render(); fire("expand"); render();
+      const nodes = () => panel.treeMap.layout.nodes;
+      const root = nodes().find(n => n.label === "robot");
+      expect(root.depth).toBe(scope === file ? 0 : 1);
+      expect(nodes().some(n => n.label === "统筹记录")).toBe(false);
+      expect(nodes().filter(n => n.parent === root.i).map(n => n.label)).toEqual(["数采", "继续"]);
+      expect(panel.treeMap.items[root.i].agent).toBe("lead");
+      select(root.i);
+      expect(handlers.has("session-open-lead")).toBe(true);
+      expect(labels.has("统筹说明")).toBe(true);
+      expect([...handlers.keys()].filter(k => k.startsWith("map-kid-"))).toHaveLength(2);
+      click("session-open-lead");
+      click("map-ask"); panel.questionInput.set_value("进展如何？"); click("map-send"); await panel.writing;
+      expect(calls.at(-1).slice(1)).toEqual(["ask", "robot", owner, "0", "lead", "进展如何？"]);
+      if (scope === file) {
+        fire("collapse"); render();
+        expect(nodes().map(n => n.label)).toEqual(["robot", "数采", "继续"]);
+        fire("expand-level"); render();
+        expect(nodes().some(n => n.label === "录制")).toBe(true);
+      }
+    }
+    expect(run).toEqual(Array(2).fill(["agent.focus", { terminal: "lead" }]));
+    click("map-link");
+    click([...handlers.keys()].find(k => k.startsWith("ln-") && k.endsWith("-other")));
+    expect(panel.files.get(file)).toBe(text.replace("agent:lead", "agent:other"));
+    expect(handlers.has("session-open-other")).toBe(true);
+    expect(panel.treeMap.items[panel.treeMap.selected].virtual).toBe("file");
+    expect(panel.files.get("other.md")).toBe("- [ ] 其他项目");
+  } finally { restore(); }
+});
+
 test("全局显示原 space 名，创建负责事项时不会把名称当作指派和状态标记", async () => {
   const name = "Dev agent:t9 id:wrong #待确认 dep:other", file = "Dev-agent-t9-id-wrong-#待确认-dep-other.md";
   const { panel, render, pointer, click, restore } = await mapPanel("", {

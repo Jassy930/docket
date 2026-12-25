@@ -12,13 +12,26 @@ function textWidth(title, size) {
   return Math.ceil(width * size);
 }
 
+// 项目根已显示统筹会话。保留原事项索引用于回写，只把它的下级提到根下。
+export function mapShape(items, hideDone = false) {
+  const shape = treeShape(items, hideDone);
+  items.forEach((item, i) => {
+    if (item.virtual !== "file" || !item.owner) return;
+    const kids = shape.children.get(i);
+    const at = kids.findIndex(k => items[k] === item.owner);
+    if (at >= 0) kids.splice(at, 1, ...shape.children.get(kids[at]));
+  });
+  return shape;
+}
+
 // 从浅到深分配可见行。只有一个子项的分支不增加行数。
 export function initialFolds(items) {
-  const { roots, children } = treeShape(items);
+  const { roots, children } = mapShape(items);
+  const branches = items[0]?.canvasRoot ? children.get(0) : roots;
   const folded = new Set();
-  let rows = roots.length;
+  let rows = branches.length;
   const priority = i => children.get(i).some(k => items[k].virtual === "section");
-  const queue = [...roots].sort((a, b) => Number(priority(b)) - Number(priority(a)));
+  const queue = [...branches].sort((a, b) => Number(priority(b)) - Number(priority(a)));
   for (const i of queue) {
     const kids = children.get(i);
     if (!kids.length) continue;
@@ -32,7 +45,9 @@ export function initialFolds(items) {
 }
 
 export function layoutMap(title, items, folded, hideDone = false) {
-  const { roots, children } = treeShape(items, hideDone);
+  const { roots, children } = mapShape(items, hideDone);
+  const root = items[0]?.canvasRoot && roots.includes(0) ? 0 : -1;
+  const branches = root === 0 ? children.get(root) : roots;
   function branch(i, color, depth) {
     const kids = children.get(i);
     const size = depth === 1 ? 15 : 14;
@@ -42,11 +57,11 @@ export function layoutMap(title, items, folded, hideDone = false) {
       height: 48, children: folded.has(i) ? [] : kids.map(k => branch(k, color, depth + 1)) };
   }
   const tree = mindmap({
-    id: "root", i: -1, label: title, size: 17, width: Math.max(112, Math.min(246, textWidth(title, 17) + 44)),
-    height: 50, children: roots.map((i, k) => branch(i, colors[k % colors.length], 1)),
+    id: "root", i: root, label: title, size: 17, width: Math.max(root === 0 ? 178 : 112, Math.min(246, textWidth(title, 17) + 44)),
+    height: root === 0 ? 62 : 50, children: branches.map((i, k) => branch(i, colors[k % colors.length], 1)),
   }, {
     direction: "LR",
-    getHGap: d => d.i < 0 ? 64 : 36, getVGap: d => d.i < 0 ? 0 : 7,
+    getHGap: d => d.id === "root" ? 64 : 36, getVGap: d => d.id === "root" ? 0 : 7,
   });
   const nodes = [];
   const left = tree.x + tree.hgap, center = tree.y + tree.height / 2;

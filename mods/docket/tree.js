@@ -6,7 +6,7 @@ import { localTag, tags } from "./i18n.js";
 import { add, addChild, effectiveStates, intactBranches, keyOf, moveBranch, moveItem, parseFile, progressState, projectFile,
   renameItem, setAgent, slug, subProgress, toggle, treeContext, treeShape, unmetDeps, ymd } from "./todo.js";
 import { OVERVIEW, isCoordinator, overviewSource, overviewItems, sameSource, sourceContext, sourceSelection } from "./map-source.js";
-import { canDrop, initialFolds, zoomAt } from "./mindmap.js";
+import { canDrop, initialFolds, mapShape, zoomAt } from "./mindmap.js";
 import { arrange, canvas, fit } from "./map-canvas.js";
 import { button, mapDetails } from "./map-details.js";
 
@@ -26,7 +26,13 @@ function mapItems(v, file, text) {
   if (!file) return parseFile("practice.md", text);
   const groups = v.config.overviewGroups;
   const fileItems = (f, source) => v.fileItems(f, source);
-  if (file !== OVERVIEW) return groups?.[file] ? overviewItems(new Map([[file, text]]), groups, { fileItems }) : fileItems(file, text);
+  if (file !== OVERVIEW) {
+    const list = fileItems(file, text);
+    if (!groups?.[file] && !list.some(isCoordinator)) return list;
+    const items = overviewItems(new Map([[file, text]]), groups, { fileItems });
+    if (items[0]?.owner) items[0].canvasRoot = true;
+    return items;
+  }
   const projects = spaces();
   const spaceName = f => {
     if (f === "_inbox.md") return v.ui.noSpace;
@@ -63,6 +69,10 @@ function refresh(v, previous, text, selection) {
   const items = mapItems(v, previous.file, text);
   let selected = selection ? previous.file
     ? sourceSelection(items, selection.file, selection.text, selection.index) : selection.index : -1;
+  if (selected >= 0 && isCoordinator(items[selected])) {
+    const root = items.findIndex(it => it.virtual === "file" && it.owner === items[selected]);
+    if (root >= 0) selected = root;
+  }
   const old = previous.items[previous.selected];
   if (!selection && previous.inspect && !previous.draft && !previous.drag && old) {
     const matches = items.filter(x => x.file === old.file && (old.id ? x.id === old.id : x.line === old.line));
@@ -193,7 +203,7 @@ function header(v, m, t) {
   const fold = (cx, all) => {
     if (m.draft) return;
     m.folded = new Set();
-    if (all) m.items.forEach((item, i) => { if (m.items[i + 1]?.indent > item.indent) m.folded.add(i); });
+    if (all) m.items.forEach((item, i) => { if (!item.canvasRoot && m.items[i + 1]?.indent > item.indent) m.folded.add(i); });
     m.selected = -1;
     m.camera = null;
     arrange(m);
@@ -210,7 +220,7 @@ function header(v, m, t) {
     .when(m.w > 760, e => e.child(button(t, "collapse", u.mapFold, cx => fold(cx, true)))
       .child(button(t, "expand-level", u.mapExpandLevel, cx => {
         if (m.draft) return;
-        const { children } = treeShape(m.items, m.hideDone);
+        const { children } = mapShape(m.items, m.hideDone);
         for (const n of m.layout.nodes) {
           if (!m.folded.delete(n.i)) continue;
           for (const i of children.get(n.i)) if (children.get(i).length) m.folded.add(i);
