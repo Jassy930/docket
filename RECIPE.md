@@ -18,6 +18,8 @@ Every task shows its current session state in the map and lists, including no li
 
 **Hide completed** is shared across the sidebar, progress board and maps and survives reopening. It filters checked tasks even when all map branches are expanded. Open descendants of checked tasks stay visible under the nearest visible ancestor. Progress totals still include completed tasks.
 
+For an ended Codex session, **Resume and open** in task details reopens the original conversation without sending a task. Docket needs the original session ID from Herdr and verifies it before updating the terminal link.
+
 The dispatch menu offers installed agents for the target machine, continuation in the original session, or linking an existing session without a message. Confirmation releases a held item. Accept marks it complete and wakes the owner. Returning it records feedback and tries the original worker. Comments and replies appear in the conversation. The sidebar badge counts pending tasks and notifies on new replies. Click a project card to filter, a row to inspect, or a dependency to navigate. Hover a linked row to highlight its dependency chain and dim unrelated rows.
 
 ## Built from

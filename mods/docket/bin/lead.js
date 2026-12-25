@@ -17,7 +17,7 @@ function run(cmd, ...args) {
   return r.exitCode === 0 ? r.stdout.toString() : null;
 }
 
-function getTerminal(address) {
+export function getTerminal(address) {
   return JSON.parse(run("hc", "get", address, "--json") ?? "null");
 }
 
@@ -31,7 +31,7 @@ function foregroundName(info) {
 }
 
 // hc 的 status.app 能识别进程名是版本号的 Claude；退回 shell 后旧状态不能作准。
-function foregroundApp(info) {
+export function foregroundApp(info) {
   if (info?.state !== "live") return null;
   const exe = foregroundName(info);
   if (shells.has(exe)) return null;
@@ -61,7 +61,7 @@ function sessionId(info) {
   return info?.labels?.["alma.session"]?.replace(/^[^:]+:[^:]+:/, "");
 }
 
-async function wake(to, pane, words) {
+export async function wake(to, pane, words) {
   const id = pane.agent_session?.value;
   const url = `http://127.0.0.1:${process.env.ALMA_PORT || 23001}/api/herdr/wake`;
   let failure;

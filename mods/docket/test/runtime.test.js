@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { acceptFiles, parse, ymd } from "../todo.js";
@@ -36,7 +36,13 @@ const all = process.argv.slice(2);
 const host = process.argv[1].split("/").at(-1);
 const state = JSON.parse(readFileSync(process.env.HOME + "/state.json"));
 let result;
-if (host === "hc" && cmd === "ls") result = { terminals: state.terminals };
+if (host === "hc" && cmd === "ls") {
+  const labels = all.filter((_, i) => all[i - 1] === "--label");
+  result = { terminals: state.terminals.filter(t => t.state !== "finished" && labels.every(pair => {
+    const [key, value] = pair.split("=");
+    return t.labels?.[key] === value;
+  })) };
+}
 else if (host === "hc" && cmd === "get") result = state.terminals.find((t) => t.address === sub);
 else if (host === "herdr-app" && cmd === "ls") result = { spaces: state.spaces };
 else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
@@ -44,6 +50,16 @@ else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
   if (spec.argv && !(spec.argv.length === 1 && spec.argv[0] === "sh"))
     writeFileSync(process.env.HOME + "/launch.json", JSON.stringify(spec));
   result = { terminal: "sample-holder", tab: "sample-tab" };
+  if (spec.argv?.[1] === "resume") {
+    state.terminals.push({ address: result.terminal, state: "live", foreground: { name: "codex" },
+      labels: { "alma.session": state.linked || "codex:id:" + spec.argv.at(-1), "herdr.space": spec.space, "herdr.tab": result.tab } });
+    state.spaces.find(s => s.id === spec.space).tabs.push({ terminals: [{ terminal: result.terminal }] });
+    if (state.edit) writeFileSync(process.env.DOCKET_HOME + "/todo/demo.md", state.edit);
+    writeFileSync(process.env.HOME + "/state.json", JSON.stringify(state));
+  }
+} else if (host === "herdr-app" && cmd === "do" && sub === "agent.focus") {
+  writeFileSync(process.env.HOME + "/focus", all[3]);
+  result = {};
 } else if (host === "herdr-app" && cmd === "do" && sub === "tab.rename") {
   appendFileSync(process.env.HOME + "/rename.jsonl", arg + "\\n");
   result = {};
@@ -83,7 +99,18 @@ else if (host === "herdr-app" && cmd === "do" && sub === "tab.new") {
     writeFileSync(process.env.HOME + "/state.json", JSON.stringify(state));
   }
   result = {};
-} else if (host === "hc" && cmd === "label") result = {};
+} else if (host === "hc" && cmd === "label") {
+  const labels = state.terminals.find(t => t.address === sub)?.labels;
+  if (state.rebind && all.includes("todo.role=lead"))
+    writeFileSync(process.env.DOCKET_HOME + "/todo/demo.md", state.rebind);
+  if (labels) for (const pair of all.slice(2)) {
+    const [key, value] = pair.split("=");
+    if (value) labels[key] = value;
+    else delete labels[key];
+  }
+  writeFileSync(process.env.HOME + "/state.json", JSON.stringify(state));
+  result = {};
+}
 else throw Error("未知测试命令 " + host + " " + cmd);
 if (!result) process.exit(3);
 console.log(JSON.stringify(result));
@@ -139,8 +166,8 @@ test("attach 拒绝非法类型、改错后缀、超大文件和不存在的目�
 
 function sessions({ machine = null, workers = [] } = {}) {
   const terminals = [
-    { address: "sample-decoy", agent: "claude-code", state: "live", labels: {} },
-    { address: "sample-hub", agent: "other", state: "live", foreground: { name: "other" }, status: { app: "other", state: "idle" }, labels: { "todo.role": "hub" } },
+    { address: "sample-decoy", agent: "claude-code", state: "live", labels: { "todo.managed": "1" } },
+    { address: "sample-hub", agent: "other", state: "live", foreground: { name: "other" }, status: { app: "other", state: "idle" }, labels: { "todo.role": "hub", "todo.managed": "1" } },
     ...workers,
   ];
   const spaces = [
@@ -725,6 +752,7 @@ test("面板重列文件，使用各文件的原文重试写入；从收件箱�
     spaces: () => [{ id: "sample-project", name: "demo" }],
   });
   panel.config = JSON.parse(cli("config").out).config;
+  panel.setLanguage(panel.config.lang);
   panel.busy = new Set();
   let pending;
   const cx = { notify() {}, spawn(fn) { pending = fn(cx); } };
@@ -1876,6 +1904,105 @@ function mapSessions(workers) {
   writeFileSync(join(root, "state.json"), JSON.stringify(state));
 }
 
+const resumeId = "12345678-1234-1234-1234-123456789abc";
+const resumeLine = "- [ ] 统筹 id:docket-owner:demo.md/ agent:old";
+const resumeLabels = { "herdr.space": "sample-project", "alma.session": "codex:id:" + resumeId };
+const closed = { address: "old", state: "finished", cwd: "/my project", labels: resumeLabels };
+const resume = () => cli("resume", "demo", resumeLine, "0", "old");
+
+test("恢复根会话只启动原对话，回写选中行并恢复负责人，双击只启动一次", async () => {
+  const labels = { ...resumeLabels, "todo.role": "lead", "todo.gen": "7", "todo.base_turn": "45",
+    "herdr.pinned": "1", "herdr.tab": "gone", where: "demo / 负责人" };
+  sessions({ workers: [{ ...closed, labels }] });
+  const file = join(data, "todo/demo.md");
+  const before = "- [ ] 另一条 agent:older\n" + resumeLine + "\n  现状\n  > 不重复发送\n";
+  writeFileSync(file, before);
+  const notices = [];
+  const { panel, pointer, render, click, handlers, restore } = await mapPanel("", {
+    props: () => ({ view: "overview" }), notify: n => notices.push(n),
+  });
+  try {
+    panel.files = new Map([["demo.md", before]]); render();
+    const node = panel.treeMap.layout.nodes.find(n => n.label === "demo");
+    pointer(node.i, "on_mouse_down"); pointer(node.i, "on_window_mouse_up"); render();
+    click("session-resume-old");
+    expect(handlers.get("session-resume-old").on_click).toBeUndefined();
+    await panel.writing;
+    expect(notices).toEqual([]);
+    expect(JSON.parse(read(join(root, "launch.json")))).toMatchObject({ space: "sample-project", folder: closed.cwd,
+      name: "负责人", argv: ["codex", "resume", "--no-daemon", resumeId] });
+    expect(JSON.parse(read(join(root, "launch.json"))).task).toBeUndefined();
+    expect(read(join(root, "focus"))).toBe("sample-holder");
+    expect(cli("lead", "demo").out.trim()).toBe("sample-holder");
+    const target = JSON.parse(read(join(root, "state.json"))).terminals.at(-1);
+    expect(target.labels).toEqual({ ...resumeLabels, "herdr.tab": "sample-tab", "todo.role": "lead",
+      "todo.gen": "7", "todo.base_turn": "0", "herdr.pinned": "1" });
+    expect(read(file)).toBe(before.replace("agent:old\n", "agent:sample-holder\n"));
+    expect(resume().code).toBe(1);
+    expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
+  } finally { restore(); }
+});
+
+test("恢复已打开的同一对话只跳转，选中同名行不改原状态", () => {
+  mapSessions([{ ...closed, labels: { ...resumeLabels, "todo.managed": "1" } }, { ...mapWorker("other"), labels: resumeLabels }]);
+  const file = join(data, "todo/demo.md"), line = "- [x] 已暂停 #待确认 agent:old";
+  writeFileSync(file, line + "\n" + line + "\n");
+  const lock = join(data, "resume-" + resumeId + ".lock");
+  writeFileSync(lock, "");
+  expect(cli("resume", "demo", line, "1", "old").code).toBe(1);
+  utimesSync(lock, 1, 1);
+  const result = cli("resume", "demo", line, "1", "old");
+  expect(existsSync(lock)).toBe(false);
+  expect(JSON.parse(read(join(root, "state.json"))).terminals.at(-1).labels).toEqual(resumeLabels);
+  expect(result.code, result.err).toBe(0);
+  expect(read(join(root, "focus"))).toBe("other");
+  expect(read(file)).toBe(line + "\n" + line.replace(":old", ":other") + "\n");
+  expect(existsSync(join(root, "launch.json"))).toBe(false);
+  expect(existsSync(join(root, "sent.jsonl"))).toBe(false);
+});
+
+test("恢复期间用户改绑，撤销刚加的角色，保留原有轮次标签", () => {
+  const file = join(data, "todo/demo.md"), state = join(root, "state.json");
+  const labels = { ...resumeLabels, "todo.gen": "9", "todo.base_turn": "5" };
+  mapSessions([{ ...closed, labels: { ...resumeLabels, "todo.role": "lead", "todo.gen": "3", "todo.base_turn": "1" } },
+    { ...mapWorker("other"), labels }]);
+  writeFileSync(file, resumeLine);
+  writeFileSync(state, JSON.stringify({ ...JSON.parse(read(state)), rebind: task }));
+  expect(resume().code).toBe(1);
+  expect(JSON.parse(read(state)).terminals.at(-1).labels).toEqual(labels);
+  expect(read(file)).toBe(task);
+  expect(existsSync(join(root, "focus"))).toBe(false);
+});
+
+test("恢复拒绝缺失或错误标识、跨空间、已有其他负责人、多个副本和过时绑定", () => {
+  const file = join(data, "todo/demo.md");
+  const live = { ...mapWorker("other"), labels: resumeLabels };
+  writeFileSync(file, resumeLine);
+  for (const workers of [[], [{ ...closed, labels: {} }], [{ ...closed, labels: { ...resumeLabels, "alma.session": "codex:id:bad" } }],
+    [closed, { ...live, labels: { ...resumeLabels, "herdr.space": "sample-inbox" } }],
+    [closed, live, { ...live, address: "third" }],
+    [{ ...closed, labels: { ...resumeLabels, "todo.role": "lead" } },
+      { ...live, labels: { "todo.role": "lead", "herdr.space": "sample-project" } }],
+    [closed, { ...live, foreground: { name: "zsh" } }]]) {
+    sessions({ workers });
+    expect(resume().code).toBe(1);
+  }
+  expect(read(file)).toBe(resumeLine);
+  expect(existsSync(join(root, "focus"))).toBe(false);
+  expect(existsSync(join(root, "launch.json"))).toBe(false);
+});
+
+test.each(["linked", "edit"])("恢复后对话或事项发生变化，保留原绑定或用户编辑 %s", key => {
+  const file = join(data, "todo/demo.md"), state = join(root, "state.json");
+  writeFileSync(file, resumeLine);
+  sessions({ workers: [closed] });
+  writeFileSync(state, JSON.stringify({ ...JSON.parse(read(state)), [key]: key === "linked" ? "codex:id:other" : task }));
+  expect(resume().code).toBe(1);
+  expect(existsSync(join(root, "launch.json"))).toBe(true);
+  expect(existsSync(join(root, "focus"))).toBe(false);
+  expect(read(file)).toBe(key === "linked" ? resumeLine : task);
+});
+
 test("脑图派发保留直接上级，blocked 或失效时不越级，原行变化不回退收件箱", async () => {
   const first = mapWorker("parent"), nearest = mapWorker("nearest");
   mapSessions([first, nearest]);
@@ -2169,7 +2296,7 @@ test("项目脑图重排后修改同名项仍定位原行，列表与侧栏共�
   } finally { restore(); }
 });
 
-test("已关联会话可跳转，原生状态、名称和持续时间实时更新，结束后保留绑定禁用跳转", async () => {
+test("已关联会话可跳转，原生状态、名称和持续时间实时更新，结束后保留绑定并提供恢复入口", async () => {
   let live = [{ address: "owner", app: "codex", status: "working", space_name: "demo", tab_name: "建模", since: Date.now() - 5 * 60_000 }];
   const calls = [];
   const { panel, pointer, render, click, labels, handlers, restore } = await mapPanel("- [ ] 建模 agent:owner\n", {
@@ -2190,6 +2317,7 @@ test("已关联会话可跳转，原生状态、名称和持续时间实时更�
     live = []; render();
     expect(labels.has(panel.ui.ended)).toBe(true);
     expect(handlers.has("session-open-owner")).toBe(false);
+    expect(handlers.has("session-resume-owner")).toBe(true);
     expect(panel.files.get("_inbox.md")).toContain("agent:owner");
   } finally { restore(); }
 });

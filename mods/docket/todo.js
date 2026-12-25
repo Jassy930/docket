@@ -458,7 +458,7 @@ export const unflag = (text, line, nth, flag) =>
 
 // 写入或替换 agent:<终端>。
 export const setAgent = (text, line, nth, addr) =>
-  replaceLine(text, line, nth, (l) => (AGENT.test(l) ? l.replace(/agent:\S+/, `agent:${addr}`) : `${l} agent:${addr}`));
+  replaceLine(text, line, nth, (l) => (AGENT.test(l) ? l.replace(AGENT, (tag, old) => tag.slice(0, -old.length) + addr) : `${l} agent:${addr}`));
 
 export function add(text, title, lang = "zh") {
   const t = text ?? "";

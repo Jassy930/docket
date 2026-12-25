@@ -51,7 +51,7 @@ export default class Todo extends View {
     this.files = new Map();
     this.today = ymd(new Date());
     this.badge = undefined; // 上次设的角标，变了才再调 setBadge
-    this.busy = new Set(); // 正在派发的事项，防连点
+    this.busy = new Set(); // 正在派发或恢复的事项，防连点
     this.bulk = null; // 处于“确认通过”状态的分组：{ file, snapshot }
     this.processOpen = new Set(); // 项目进展里展开了详细过程的事项（keyOf）
     this.picking = null; // 正在选 agent 的事项
@@ -254,24 +254,28 @@ export default class Todo extends View {
 
   // 派发交给 bin/dispatch.js（和主会话共用一套规则），它会在这一行写上 agent:<终端>，面板靠监听刷新。
   dispatch(cx, it, how) {
-    const key = lineKey(it);
-    if (this.busy.has(key)) return;
-    this.busy.add(key);
-    this.picking = null;
-    cx.notify();
     const args = [`${this.dir}/bin/dispatch.js`, it.line, "--nth", String(it.nth),
       ...(how.to ? ["--to", how.to] : ["--agent", how.agent])];
     if (how.map) args.push("--map");
     const target = how.map ? how.target : currentSpace()?.name;
     if (!how.to && !it.group && target) args.push("--from-inbox", "--space", target);
     else args.push("--space", it.group ?? "_inbox");
+    this.sessionAction(cx, it, args, this.ui.dispatchError);
+  }
+
+  sessionAction(cx, it, args, errorTitle) {
+    const key = lineKey(it);
+    if (this.busy.has(key)) return;
+    this.busy.add(key);
+    this.picking = null;
+    cx.notify();
     cx.spawn(async (cx) => {
       try {
         const r = await exec("bun", args, { cwd: this.dir, timeout: deliveryTimeout });
-        if (r.code !== 0) notify({ title: this.ui.dispatchError, body: (r.stderr || r.stdout).trim(), level: "error" });
+        if (r.code !== 0) notify({ title: errorTitle, body: (r.stderr || r.stdout).trim(), level: "error" });
         else if (r.stderr.trim()) notify({ title: this.ui.dispatchWarning, body: r.stderr.trim(), level: "warning" });
       } catch (e) {
-        notify({ title: this.ui.dispatchError, body: String(e), level: "error" });
+        notify({ title: errorTitle, body: String(e), level: "error" });
       }
       this.busy.delete(key);
       cx.notify();
@@ -765,7 +769,13 @@ export default class Todo extends View {
       .child(div().text_color(t.foreground).child([it.agent, a?.app, a?.tab_name || a?.title].filter(Boolean).join(" · ")))
       .when(Boolean(age?.text), el => el.child(div().text_size(11.5).text_color(t.dim).child(this.ui.mapStateAge(age.text))))
       .when(Boolean(a), el => el.child(div().id("session-open-" + it.agent).cursor_pointer().text_color(t.accent)
-        .hover(s => s.text_color(t.foreground)).on_click(() => run("agent.focus", { terminal: it.agent })).child(this.ui.switchAgent + " ↗")));
+        .hover(s => s.text_color(t.foreground)).on_click(() => run("agent.focus", { terminal: it.agent })).child(this.ui.switchAgent + " ↗")))
+      .when(!a, el => el.child(div().id("session-resume-" + it.agent).rounded(6).px(10).py(6)
+        .bg(t.accent).text_color(t.accent_foreground).font_semibold()
+        .when(!f.busy, b => b.cursor_pointer().hover(s => s.opacity(0.85))
+          .on_click((_e, cx) => this.sessionAction(cx, it,
+            [this.dir + "/bin/resume.js", it.group ?? "_inbox", it.line, String(it.nth), it.agent], this.ui.resumeError)))
+        .child(f.busy ? "…" : this.ui.resumeSession + " ↗")));
   }
 
   // ▶ 展开的选择区：开新会话 / 发给已有会话继续推进 / 只关联（写 agent:，不发消息）。

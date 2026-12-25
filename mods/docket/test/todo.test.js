@@ -142,6 +142,8 @@ test("agent:、状态标签：解析、去标签、写 agent", () => {
   expect(unflag(line, line, 0, "待确认")).toBe("  - [ ] 选择封面 #x agent:demo-worker @2030-11-30");
   expect(unflag("- [ ] a #介入", "- [ ] a #介入", 0, "介入")).toBe("- [ ] a");
   expect(parse("- [ ] a #介入x")[0].flags).toEqual([]); // 只认完整标签
+  const similar = "- [ ] 调试 subagent:foo\tagent:t1";
+  expect(setAgent(similar, similar, 0, "t2")).toBe("- [ ] 调试 subagent:foo\tagent:t2");
   expect(setAgent("- [ ] a", "- [ ] a", 0, "demo-next")).toBe("- [ ] a agent:demo-next");
   expect(setAgent("- [ ] a agent:demo-next #x", "- [ ] a agent:demo-next #x", 0, "demo-last")).toBe("- [ ] a agent:demo-last #x");
 });

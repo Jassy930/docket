@@ -253,6 +253,11 @@ var ui = {
     rejectTip: "写一句意见，发回原会话继续",
     approve: "确认",
     switchAgent: "切到这个 agent",
+    resumeSession: "恢复并跳转",
+    resumeError: "未能恢复并跳转",
+    resumeMissing: (addr) => `找不到 ${addr} 的原 Codex 会话标识，无法恢复。`,
+    resumeConflict: (addr) => `会话或负责人冲突，请先核对 ${addr}。`,
+    resumeUnverified: (addr) => `未确认 ${addr} 已恢复原 Codex 对话，请检查该终端。事项关联未变。`,
     missingSpace: "找不到这个 space",
     dispatch: "交给 agent",
     commentTip: "评论：发给负责的 agent 处理",
@@ -467,6 +472,11 @@ var ui = {
     rejectTip: "Send feedback to the original session",
     approve: "Confirm",
     switchAgent: "Switch to this agent",
+    resumeSession: "Resume and open",
+    resumeError: "Could not resume and open",
+    resumeMissing: (addr) => `No original Codex session ID found for ${addr}.`,
+    resumeConflict: (addr) => `Conflicting session or owner. Check ${addr} first.`,
+    resumeUnverified: (addr) => `Check terminal ${addr}. The original Codex conversation could not be verified. The task link is unchanged.`,
     missingSpace: "Space not found",
     dispatch: "Assign to agent",
     commentTip: "Send a comment to the owner",
@@ -1083,7 +1093,7 @@ function cutItem(text, line, nth = 0, withParent = false) {
 var remove = (text, line, nth = 0) => cutItem(text, line, nth)?.rest ?? text;
 var withoutFlag = (line, flag) => line.replace(TAG, (match, space, word) => localTag(word, "zh") === localTag(flag, "zh") ? "" : match);
 var unflag = (text, line, nth, flag) => replaceLine(text, line, nth, (l) => withoutFlag(l, flag));
-var setAgent = (text, line, nth, addr) => replaceLine(text, line, nth, (l) => AGENT.test(l) ? l.replace(/agent:\S+/, `agent:${addr}`) : `${l} agent:${addr}`);
+var setAgent = (text, line, nth, addr) => replaceLine(text, line, nth, (l) => AGENT.test(l) ? l.replace(AGENT, (tag, old) => tag.slice(0, -old.length) + addr) : `${l} agent:${addr}`);
 function add(text, title, lang = "zh") {
   const t = text ?? "";
   const localized = title.replace(TAG, (_, space, word) => space + "#" + localTag(word, lang));
