@@ -8,6 +8,7 @@ import { protocol, wakeMessages } from "../i18n.js";
 import manifest from "../mod.json";
 
 const bin = join(import.meta.dir, "../bin");
+const reportPath = Bun.$.escape(join(bin, "report.js"));
 const task = "- [ ] 校对目录";
 const entry = (key, installed = true) => ({
   key, name: key.toUpperCase(), installed, run: [`sample-${key}`, "--interactive"],
@@ -334,7 +335,7 @@ test("dispatch 使用目标机器缓存和两种任务参数形式，按配置�
   const launched = JSON.parse(read(join(root, "launch.json")));
   expect(launched.argv).toEqual(worker.run);
   expect(launched.task).toContain(`在派发主机 ${hostname()} 上`);
-  expect(launched.task).toContain(join(bin, "report.js") + " sample-hub");
+  expect(launched.task).toContain(reportPath + " sample-hub");
   expect(launched.task).toContain("继续派发");
   expect(read(join(data, "todo/demo.md"))).toContain("agent:sample-worker");
 
@@ -371,7 +372,7 @@ test("leader 派发的子会话以 leader 为父节点，并得到继续派发�
     parent: leader.address, space: "sample-project", tab: "sample-tab",
   });
   const prompt = JSON.parse(read(join(root, "launch.json"))).task;
-  expect(prompt).toContain(join(bin, "report.js") + " " + leader.address);
+  expect(prompt).toContain(reportPath + " " + leader.address);
   expect(prompt).toContain("继续派发");
 });
 
@@ -470,7 +471,7 @@ test("项目级通知可找在岗中枢；派发给在岗负责人时提供直�
   state.spaces[0].tabs.push({ terminals: [{ terminal: lead.address }] });
   writeFileSync(stateFile, JSON.stringify(state));
   expect(JSON.parse(cli("dispatch", task).out).reportTo).toBe(lead.address);
-  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain(join(bin, "report.js") + " owner");
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain(reportPath + " owner");
 
   lead.status.state = "blocked";
   writeFileSync(stateFile, JSON.stringify(state));
@@ -1762,7 +1763,7 @@ test("脑图派发保留直接上级，blocked 或失效时不越级，原行变
   const result = run();
   expect(result.code, result.err).toBe(0);
   expect(JSON.parse(result.out)).toMatchObject({ parent: "nearest", reportTo: "nearest", space: "demo", wrote: true });
-  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain(join(bin, "report.js") + " nearest");
+  expect(JSON.parse(read(join(root, "launch.json"))).task).toContain(reportPath + " nearest");
   writeFileSync(file, before);
   mapSessions([first, mapWorker("nearest", "blocked")]);
   const blocked = run();
@@ -1798,8 +1799,8 @@ test("三级事项从命令行派发只汇报给直属负责人，接收子项�
   expect(result.code, result.err).toBe(0);
   expect(JSON.parse(result.out)).toMatchObject({ parent: "parent", reportTo: "parent", lead: "leader" });
   const prompt = JSON.parse(read(join(root, "launch.json"))).task;
-  expect(prompt).toContain(join(bin, "report.js") + " parent");
-  expect(prompt).not.toContain(join(bin, "report.js") + " leader");
+  expect(prompt).toContain(reportPath + " parent");
+  expect(prompt).not.toContain(reportPath + " leader");
   expect(prompt).toContain("由你自行决定是否向自己的直接上级汇总上报，不自动转发");
   expect(cli("report", "parent", "三级任务完成").code).toBe(0);
   expect(read(join(root, "sent.jsonl")).trim().split("\n").map(JSON.parse))
@@ -1819,8 +1820,8 @@ test.each(["idle", "blocked", "gone", "root"])("续推保留原会话直接父�
   expect(JSON.parse(result.out)).toMatchObject({ reportTo: worker.parent, continued: true });
   const sent = read(join(root, "sent.jsonl"));
   if (state === "root") expect(JSON.parse(sent).message).not.toContain(join(bin, "report.js"));
-  else expect(JSON.parse(sent).message).toContain(join(bin, "report.js") + " parent");
-  expect(JSON.parse(sent).message).not.toContain(join(bin, "report.js") + " leader");
+  else expect(JSON.parse(sent).message).toContain(reportPath + " parent");
+  expect(JSON.parse(sent).message).not.toContain(reportPath + " leader");
   if (["blocked", "gone"].includes(state)) {
     const report = cli("report", "parent", "结果");
     expect(report.code).not.toBe(0);
