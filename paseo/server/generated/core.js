@@ -1379,7 +1379,7 @@ function taskContext(text, item, groups) {
 }
 // ../mods/docket/mod.json
 var mod_default = {
-  version: "0.3.0",
+  version: "0.4.0",
   place: "right",
   size: 320,
   title: "Docket",

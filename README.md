@@ -2,14 +2,16 @@
 
 [简体中文](README.zh-CN.md)
 
-A Herdr sidebar with one Markdown task file per project. Add a task while you work, dispatch it to an installed agent, and review its result in the same window. Open **Progress** to see which tasks depend on each other and which need your attention.
+Docket is a Herdr sidebar for tracking tasks, dispatching work to agents and reviewing results. Each project uses one Markdown file. Open **Progress** to switch between the project list and the **Task map**. **Global overview** opens a separate tab where you can expand branches by space, split tasks into subtasks and hide completed work. All views edit the same files.
 
 ![Four demo projects in Herdr, with the agent list on the left, project progress and task dependencies in the center, and the Docket sidebar on the right](preview.png)
 
 ## How tasks work
 
 - **Task file.** A checkbox line holds the title. Indented text gives the reader context; its first line can be the leader's dated status, which the panel shows on top. A quoted line below the task gives the worker its instructions or records a report. The filename identifies the Herdr space. Tasks can have due dates, subtasks and cross-project prerequisites. You can also edit the file in your own editor.
-- **Ownership.** A leader coordinates one project's tasks. An optional liaison records user decisions. A hub can receive reports when a project has no leader. Dispatch gives each worker its task and reporting rules. The optional skill lets you say “remember this” to an agent that supports skills.
+- **Ownership.** Link a session to a project or a task at any level. Click a node to check its status, ask a question, dispatch work or jump to the session. Each session reports to its direct parent, who decides what to pass on.
+- **Project roles.** A leader coordinates a project’s tasks. An optional liaison records user decisions. A hub can receive reports when a project has no leader. With the Docket skill installed, say “remember this” to a supported agent to add a task.
+- **Session recovery.** If you close a Codex session by accident, choose **Resume and open** in task details. When Herdr still has the session ID and Codex can read its history, Docket reopens the conversation and updates the link without sending the task again.
 - **Review.** Responsible sessions verify, confirm and accept authorized routine work, recording their evidence. Decisions requiring you, experience judgments and explicitly reserved personal acceptance stay in the panel. You can still accept results, request changes or comment. Replies and decisions stay with the task.
 - **Automatic cleanup.** At startup and after midnight, the sidebar closes eligible managed tabs whose work is complete. Set `policy.autoCleanup` to `false` in `config.json` to list candidates in the panel log. The default is `true`. Reload the panel after editing the setting.
 
